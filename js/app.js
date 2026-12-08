@@ -1,4 +1,5 @@
-﻿import { CONFIG } from './config.js';
+import { CONFIG } from './config.js';
+import { cropImage, toJpeg } from './cropper.js';
 import { createApi } from './api.js';
 import { esc, safeUrl, extractUrl, shopOf, SHOP_NAMES, resizeImage, ago, copyText, plural, COLORS, EMOJIS } from './util.js';
 
@@ -84,7 +85,7 @@ function teardown() {
   unsubs.forEach((f) => { try { f(); } catch { /* ok */ } }); unsubs = [];
   peopleSubs.forEach((arr) => arr.forEach((f) => { try { f(); } catch { /* ok */ } })); peopleSubs.clear();
   Object.values(S.gs).forEach((g) => g.unsubs.forEach((f) => { try { f(); } catch { /* ok */ } }));
-  Object.assign(S, { groupIds: [], gs: {}, dir: {}, me: null, filter: 'all', linksFrom: [], linksTo: [], wishes: {}, claims: {}, addr: {},
+  Object.assign(S, { loaded: new Set(), groupIds: [], gs: {}, dir: {}, me: null, filter: 'all', linksFrom: [], linksTo: [], wishes: {}, claims: {}, addr: {},
     myAddr: null, giftsTo: [], giftsFrom: [], form: null, error: '' });
 }
 
@@ -105,12 +106,13 @@ async function onUser(user) {
 function startCommon() {
   const me = uid();
   const on = (fn) => unsubs.push(fn);
-  on(api.watchLinksFrom(me, (l) => { S.linksFrom = l; syncPeople(); render(); }));
-  on(api.watchLinksTo(me, (l) => { S.linksTo = l; syncPeople(); render(); }));
+  S.loaded = new Set();
+  on(api.watchLinksFrom(me, (l) => { S.linksFrom = l; S.loaded.add('linksFrom'); syncPeople(); render(); }));
+  on(api.watchLinksTo(me, (l) => { S.linksTo = l; S.loaded.add('linksTo'); syncPeople(); render(); }));
   on(api.watchWishes(me, (w) => { S.wishes[me] = w; render(); }));
   on(api.watchAddress(me, (a) => { S.myAddr = a || {}; render(); }));
-  on(api.watchGiftsTo(me, (g) => { S.giftsTo = g; render(); }));
-  on(api.watchGiftsFrom(me, (g) => { S.giftsFrom = g; render(); }));
+  on(api.watchGiftsTo(me, (g) => { S.giftsTo = g; S.loaded.add('giftsTo'); render(); }));
+  on(api.watchGiftsFrom(me, (g) => { S.giftsFrom = g; S.loaded.add('giftsFrom'); render(); }));
 }
 
 // Следим за одной группой: я участник, жду одобрения или меня убрали.
@@ -239,22 +241,22 @@ function route() {
   const p = path.split('/');
   return { name: p[0] || 'feed', a: p[1], b: p[2], q: new URLSearchParams(query) };
 }
-const FORMS = new Set(['auth', 'verify', 'nogroup', 'pending', 'add', 'edit', 'settings', 'groups']);
+// Экраны, где пользователь печатает: из-за обновления данных их не перерисовываем.
+const FORMS = new Set(['auth', 'nogroup', 'add', 'edit', 'settings']);
 function render(force = false) {
   if (queued && !force) return;
   queued = true;
   // setTimeout, а не requestAnimationFrame: в фоновой вкладке rAF «замирает» и экран не обновится.
   setTimeout(() => { queued = false; draw(force); }, 0);
 }
-window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(true); });
+window.addEventListener('hashchange', () => render(true));
 
 function draw(force) {
   const r = route();
   const screen = S.state === 'app' ? r.name : S.state;
   const key = [S.state, S.authMode, screen, r.a, r.b].join('|');
-  // Экраны с полями ввода не перерисовываем из-за обновления данных, чтобы не терять набранное.
   if (!force && key === lastKey && FORMS.has(screen)) return;
-  const scrollY = key === lastKey ? window.scrollY : 0;
+  const same = key === lastKey;
   lastKey = key;
   let html = '';
   if (S.state === 'loading') html = '<p class="boot">Загрузка…</p>';
@@ -263,10 +265,98 @@ function draw(force) {
   else if (S.state === 'nogroup') html = viewNoGroup();
   else if (S.state === 'pending') html = viewPending();
   else html = viewApp(r);
-  $app.innerHTML = demoBar() + html;
-  if (scrollY) window.scrollTo(0, scrollY);
+  patch($app, demoBar() + html, same);
+  if (!same) window.scrollTo(0, 0);
   if (S.state === 'app' && r.name === 'add') initAddForm(r);
   if ($('s_theme')) $('s_theme').value = window.getThemePref();
+  if (S.state === 'app') checkEvents();
+}
+
+// ---------------------------------------------------------------- уведомления о событиях
+// Новые события: внутри приложения — всплывающая подсказка, в фоне — системное уведомление.
+// Что уже показали, помним в браузере, чтобы не повторять.
+function currentEvents() {
+  const ev = [];
+  for (const l of S.linksTo) if (l.status === 'pending') ev.push([`l:${l.from}:${l.createdAt}`, `${nameOf(l.from)} хочет обменяться желаниями`]);
+  for (const l of S.linksFrom) if (l.status === 'active') ev.push([`la:${l.to}:${l.createdAt}`, `${nameOf(l.to)} принял(а) обмен желаниями`]);
+  for (const q of allRequests()) ev.push([`rq:${q.gid}:${q.id}:${q.createdAt}`, `${q.name} хочет вступить в «${gnameOf(q.gid)}»`]);
+  for (const g of S.giftsTo) {
+    if (g.status === 'sent') ev.push([`gs:${g.id}`, `🎁 ${nameOf(g.from)} прислал(а) вам подарок «${g.wishTitle}»`]);
+    if (g.status === 'ready' && g.codeImage) ev.push([`gc:${g.id}`, `🎁 ${nameOf(g.from)} прислал(а) код получения «${g.wishTitle}»`]);
+  }
+  for (const g of S.giftsFrom) {
+    if (g.status !== 'sent') ev.push([`gr:${g.id}`, `${nameOf(g.to)} готов(а) получить «${g.wishTitle}»: приложите код`]);
+    if (g.status === 'done') ev.push([`gd:${g.id}`, `🎉 ${nameOf(g.to)} получил(а) ваш подарок «${g.wishTitle}»`]);
+  }
+  return ev;
+}
+function checkEvents() {
+  const loaded = ['linksFrom', 'linksTo', 'giftsTo', 'giftsFrom'].every((k) => S.loaded?.has(k));
+  if (!loaded || !Object.keys(S.dir).length) return;
+  const key = 'wm-seen-' + uid();
+  const raw = localStorage.getItem(key);
+  const seen = new Set(raw ? JSON.parse(raw) : []);
+  const fresh = currentEvents().filter(([k]) => !seen.has(k));
+  if (!fresh.length) return setBadge();
+  fresh.forEach(([k]) => seen.add(k));
+  localStorage.setItem(key, JSON.stringify([...seen].slice(-400)));
+  setBadge();
+  if (!raw) return; // первый запуск на этом устройстве: старое не показываем
+  const text = fresh.map(([, t]) => t);
+  if (document.visibilityState === 'visible') toast(text.join('\n'));
+  else systemNotify(text);
+}
+function setBadge() {
+  const n = badgeCount();
+  try { if (navigator.setAppBadge) n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } catch { /* не поддерживается */ }
+}
+async function systemNotify(lines) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const body = lines.length > 1 ? lines.join('\n') : '';
+  const title = lines.length > 1 ? `${NAME}: новых событий — ${lines.length}` : lines[0];
+  const opts = { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'wishme', renotify: true, data: { url: location.pathname + location.search + '#/alerts' } };
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (reg) return reg.showNotification(title, opts);
+    new Notification(title, opts);
+  } catch { /* браузер не дал показать */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setBadge(); });
+
+// Аккуратное обновление экрана: меняем только то, что изменилось. Картинки и поля ввода,
+// которые не поменялись, остаются на месте, поэтому экран не мигает и не «дёргается».
+function patch(root, html, animate) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  morph(root, tpl.content, 0, animate);
+}
+function morph(oldP, newP, depth, animate) {
+  const news = [...newP.childNodes];
+  let i = 0;
+  for (const n of news) {
+    const olds = [...oldP.childNodes];
+    let j = -1;
+    for (let k = i; k < olds.length; k++) if (olds[k].isEqualNode(n)) { j = k; break; }
+    if (j >= 0) { for (let k = i; k < j; k++) olds[k].remove(); i++; continue; }
+    const o = oldP.childNodes[i];
+    // Старый узел ещё понадобится ниже — значит, новый просто вставили перед ним.
+    const later = o && news.slice(news.indexOf(n) + 1).some((x) => x.isEqualNode(o));
+    if (o && !later && depth < 5 && o.nodeType === 1 && n.nodeType === 1 && o.tagName === n.tagName
+      && (depth < 1 || o.className === n.className) && o.id === n.id && o.tagName !== 'IMG' && o.tagName !== 'SELECT') {
+      for (const a of [...o.attributes]) if (!n.hasAttribute(a.name)) o.removeAttribute(a.name);
+      for (const a of [...n.attributes]) if (o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value);
+      morph(o, n, depth + 1, animate);
+      i++; continue;
+    }
+    const el = n;
+    if (o && !later) o.replaceWith(el); else oldP.insertBefore(el, o || null);
+    if (animate && depth === 1 && el.nodeType === 1 && oldP.tagName === 'MAIN') {
+      el.classList.add('enter');
+      el.addEventListener('animationend', () => el.classList.remove('enter'), { once: true });
+    }
+    i++;
+  }
+  while (oldP.childNodes.length > i) oldP.lastChild.remove();
 }
 
 function demoBar() {
@@ -409,7 +499,7 @@ function badgeCount() {
   let n = S.linksTo.filter((l) => l.status === 'pending').length;
   n += allRequests().length;
   n += S.giftsTo.filter((g) => g.status === 'sent' || (g.status === 'ready' && g.codeImage)).length;
-  n += S.giftsFrom.filter((g) => g.status === 'ready' && !g.codeImage).length;
+  n += S.giftsFrom.filter((g) => (g.status === 'ready' && !g.codeImage) || g.status === 'done').length;
   return n;
 }
 
@@ -460,15 +550,19 @@ function viewFeed() {
 
 function viewPeople() {
   const list = Object.entries(S.dir).filter(([u]) => u !== uid() && inFilter(u)).sort((a, b) => a[1].name.localeCompare(b[1].name, 'ru'));
-  if (!list.length) return filterChips() + '<div class="empty">Пока здесь никого нет. Позовите близких: код приглашения у администратора группы.</div>';
-  return filterChips() + list.map(([u, m]) => {
+  const myN = (S.wishes[uid()] || []).filter((w) => w.status !== 'received').length;
+  const meCard = S.me ? `<a class="card pad card-link" href="#/mine"><div class="row">${avatar(S.me)}<div class="grow"><b>${esc(S.me.name)}</b> <span class="chip">это вы</span>
+    <div class="muted small">${myN} ${plural(myN, ['желание', 'желания', 'желаний'])} · открыть мои желания</div></div></div></a>` : '';
+  if (!list.length) return filterChips() + meCard + '<div class="empty">Пока здесь больше никого нет. Позовите близких: код приглашения у администратора группы.</div>';
+  return filterChips() + meCard + list.map(([u, m]) => {
     const l = linkWith(u);
     const open = l.state === 'active';
     let act = '';
     if (l.state === 'incoming') act = `<button class="btn sm ok" data-act="acceptLink" data-u="${esc(u)}">Принять</button><button class="btn sm alt" data-act="declineLink" data-u="${esc(u)}">Отклонить</button>`;
     else if (l.state === 'sent') act = `<span class="chip">Запрос отправлен</span><button class="btn sm alt" data-act="cancelLink" data-u="${esc(u)}">Отменить</button>`;
     else act = `<button class="btn sm" data-act="sendLink" data-u="${esc(u)}">Обменяться желаниями</button>`;
-    const status = l.state === 'active' ? 'Обмен желаниями включён' : l.state === 'incoming' ? 'Хочет обменяться желаниями' : 'Желания скрыты';
+    const gift = S.giftsTo.find((g) => g.from === u && g.status !== 'done');
+    const status = (gift ? '<span class="chip ok">🎁 Подарок для вас</span> ' : '') + (l.state === 'active' ? 'Обмен желаниями включён' : l.state === 'incoming' ? 'Хочет обменяться желаниями' : 'Желания скрыты');
     const n = (S.wishes[u] || []).filter((w) => w.status !== 'received').length;
     const cnt = open ? `${n} ${plural(n, ['желание', 'желания', 'желаний'])}` : '';
     const groups = m.groups.map(gnameOf).join(', ');
@@ -483,7 +577,8 @@ function viewPerson(u) {
   const m = S.dir[u] || { name: 'Кто-то' };
   if (!visible(u)) return { title: 'Недоступно', body: '<div class="empty">Желания этого человека скрыты. Предложите обмен во вкладке «Люди».</div>' };
   const ws = (S.wishes[u] || []).slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  const body = `<div class="card pad row">${avatar(m, true)}<div><h2>${esc(m.name)}</h2><div class="muted small">${ws.length} ${plural(ws.length, ['желание', 'желания', 'желаний'])}</div></div></div>` +
+  const gifts = S.giftsTo.filter((g) => g.from === u && g.status !== 'done').map(giftToCard).join('');
+  const body = `<div class="card pad row">${avatar(m, true)}<div><h2>${esc(m.name)}</h2><div class="muted small">${ws.length} ${plural(ws.length, ['желание', 'желания', 'желаний'])}</div></div></div>` + gifts +
     (ws.length ? ws.map((w) => wishCard(u, w, false)).join('') : '<div class="empty">Пока ничего не добавлено.</div>');
   return { title: m.name, body };
 }
@@ -559,7 +654,7 @@ function viewForm(id) {
     <label for="f_shop">Магазин</label><select id="f_shop">${[['', 'не указан'], ['ozon', 'Ozon'], ['wb', 'Wildberries'], ['market', 'Яндекс Маркет'], ['other', 'Другой']].map(([k, v]) => `<option value="${k}" ${f.shop === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
     <label>Фото</label><div id="f_photo">${photoPreview(S.form.image)}</div>
     <input id="f_file" type="file" accept="image/*" hidden>
-    <div class="btns"><button type="button" class="btn sm alt" data-act="pickPhoto">📷 Выбрать фото или скриншот</button><button type="button" class="btn sm alt" data-act="clearPhoto">Убрать</button></div>
+    <div class="btns"><button type="button" class="btn sm alt" data-act="pickPhoto">📷 Выбрать фото или скриншот</button><button type="button" class="btn sm alt" data-act="editPhoto">✂️ Настроить фото</button><button type="button" class="btn sm alt" data-act="clearPhoto">Убрать</button></div>
     <div class="err" id="err"></div>
     <button class="btn block" type="submit" style="margin-top:12px">Сохранить</button></div></form>`;
 }
@@ -583,26 +678,29 @@ function viewAlerts() {
     out.push(`<div class="card pad"><b>${esc(q.name)}</b> хочет вступить в группу «${esc(gnameOf(q.gid))}»<div class="muted small">${ago(q.createdAt)}</div>
       <div class="btns"><button class="btn sm ok" data-act="approve" data-g="${esc(q.gid)}" data-u="${esc(q.id)}">Принять</button><button class="btn sm alt" data-act="deny" data-g="${esc(q.gid)}" data-u="${esc(q.id)}">Отклонить</button></div></div>`);
   }
-  for (const g of S.giftsTo) {
-    const from = esc(nameOf(g.from));
-    let t = '';
-    if (g.status === 'sent') t = `<p>🎁 <b>${from}</b> прислал(а) вам подарок «${esc(g.wishTitle)}» на ${esc(shopLabel(g.shop))}. Когда сможете забрать, нажмите:</p><button class="btn ok" data-act="giftReady" data-id="${esc(g.id)}">Готов получить</button>`;
-    else if (g.status === 'ready' && !g.codeImage) t = `<p>🎁 «${esc(g.wishTitle)}» (даритель: ${from}). Ждём, пока даритель пришлёт код получения.</p>`;
-    else if (g.status === 'ready') t = `<p>🎁 Код получения «${esc(g.wishTitle)}» (даритель: ${from}):</p>${imgSrc(g.codeImage) ? `<img class="codeimg" src="${esc(imgSrc(g.codeImage))}" alt="Код получения">` : ''}<div class="btns"><button class="btn sm ok" data-act="giftDone" data-id="${esc(g.id)}">Получил(а), спасибо!</button></div>`;
-    else t = `<p>✅ Подарок «${esc(g.wishTitle)}» (даритель: ${from}) получен.</p><button class="btn sm alt" data-act="giftRemove" data-id="${esc(g.id)}">Убрать</button>`;
-    out.push(`<div class="card pad">${t}</div>`);
-  }
+  for (const g of S.giftsTo) if (g.status !== 'done') out.push(giftToCard(g));
   for (const g of S.giftsFrom) {
     const to = esc(nameOf(g.to));
     let t = '';
-    if (g.status === 'sent') t = `<p>Ждём, пока получатель (${to}) нажмёт «Готов получить» для «${esc(g.wishTitle)}».</p><button class="btn sm alt" data-act="giftRemove" data-id="${esc(g.id)}">Отменить</button>`;
-    else if (g.status === 'ready' && !g.codeImage) t = `<p>✅ Получатель (${to}) готов(а) забрать «${esc(g.wishTitle)}». Приложите скриншот кода получения.</p>
+    if (g.status === 'sent') t = `<p>Ждём, пока ${to} нажмёт «Готов получить» для «${esc(g.wishTitle)}».</p><button class="btn sm alt" data-act="giftRemove" data-id="${esc(g.id)}">Отменить</button>`;
+    else if (g.status === 'ready' && !g.codeImage) t = `<p>✅ <b>${to}</b> готов(а) забрать «${esc(g.wishTitle)}». Приложите скриншот кода получения (QR-код из приложения ${esc(shopLabel(g.shop))}).</p>
       <input type="file" accept="image/*" hidden data-file="code" data-id="${esc(g.id)}" id="code_${esc(g.id)}"><button class="btn" data-act="pickCode" data-id="${esc(g.id)}">📷 Приложить скриншот кода</button>`;
-    else if (g.status === 'ready') t = `<p>Код для получателя (${to}) отправлен ✓ («${esc(g.wishTitle)}»).</p>`;
-    else t = `<p>🎉 Получатель (${to}) забрал(а) подарок «${esc(g.wishTitle)}».</p><button class="btn sm alt" data-act="giftRemove" data-id="${esc(g.id)}">Убрать</button>`;
+    else if (g.status === 'ready') t = `<p>Код для ${to} отправлен ✓ («${esc(g.wishTitle)}»). Ждём, когда заберёт.</p>`;
+    else t = `<p>🎉 <b>${to}</b> получил(а) ваш подарок «${esc(g.wishTitle)}»!</p><button class="btn sm alt" data-act="giftRemove" data-id="${esc(g.id)}">Понятно</button>`;
     out.push(`<div class="card pad">${t}</div>`);
   }
   return out.length ? out.join('') : '<div class="empty">Уведомлений пока нет.</div>';
+}
+
+// Карточка подарка, который прислали МНЕ (в уведомлениях и на странице дарителя).
+function giftToCard(g) {
+  const from = esc(nameOf(g.from));
+  let t = '';
+  if (g.status === 'sent') t = `<p>🎁 <b>${from}</b> прислал(а) вам подарок «${esc(g.wishTitle)}» на ${esc(shopLabel(g.shop))}. Когда сможете забрать, нажмите:</p><button class="btn ok" data-act="giftReady" data-id="${esc(g.id)}">Готов получить</button>`;
+  else if (g.status === 'ready' && !g.codeImage) t = `<p>🎁 «${esc(g.wishTitle)}» от ${from}. Ждём, пока ${from} пришлёт код получения.</p>`;
+  else if (g.status === 'ready') t = `<p>🎁 Код получения «${esc(g.wishTitle)}» от ${from}. Покажите его в пункте ${esc(shopLabel(g.shop))}:</p>${imgSrc(g.codeImage) ? `<img class="codeimg" src="${esc(imgSrc(g.codeImage))}" alt="Код получения">` : ''}<div class="btns"><button class="btn ok" data-act="giftDone" data-id="${esc(g.id)}">Получил(а), спасибо!</button></div>`;
+  else return '';
+  return `<div class="card pad gift">${t}</div>`;
 }
 
 function viewSettings() {
@@ -613,16 +711,26 @@ function viewSettings() {
     <label>Аватар (по желанию)</label><div class="pick" id="s_emojis">${EMOJIS.map((e) => `<button type="button" data-act="setEmoji" data-e="${e}" class="${f.avatar === e && !f.photo ? 'on' : ''}">${e}</button>`).join('')}</div>
     <label>Цвет</label><div class="pick colors">${COLORS.map((c) => `<button type="button" data-act="setColor" data-c="${c}" style="background:${c}" class="${f.color === c ? 'on' : ''}" aria-label="цвет"></button>`).join('')}</div>
     <input id="s_file" type="file" accept="image/*" hidden>
-    <div class="btns"><button type="button" class="btn sm alt" data-act="pickAvatar">📷 Своё фото</button><button type="button" class="btn sm alt" data-act="clearAvatar">Убрать аватар</button></div>
+    <div class="btns"><button type="button" class="btn sm alt" data-act="pickAvatar">📷 Своё фото</button><button type="button" class="btn sm alt" data-act="editAvatar">✂️ Настроить</button><button type="button" class="btn sm alt" data-act="clearAvatar">Убрать аватар</button></div>
     <label for="s_theme">Тема оформления</label><select id="s_theme"><option value="auto">Как в системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select>
     <h3 style="margin-top:18px">Пункты выдачи</h3><p class="muted small">Нужны, чтобы вам могли заказать подарок. Видят только те, кто видит ваши желания.</p>
     <label for="s_ozon">Ближайший Ozon</label><input id="s_ozon" type="text" maxlength="200" value="${esc(a.ozon || '')}" placeholder="адрес пункта выдачи">
     <label for="s_wb">Ближайший Wildberries</label><input id="s_wb" type="text" maxlength="200" value="${esc(a.wb || '')}" placeholder="адрес пункта выдачи">
     <div class="err" id="err"></div><button class="btn block" data-act="saveProfile" style="margin-top:12px">Сохранить</button></div>
+    <div class="card pad"><h3>Уведомления на телефон</h3><div id="notifBox">${notifBox()}</div></div>
     <a class="card pad card-link" href="#/groups"><b>👥 Мои группы</b><div class="muted small">${memberGids().map(gnameOf).join(', ') || 'нет'} · вступить в ещё одну или создать</div></a>
     ${adminGids().map((g) => `<a class="card pad card-link" href="#/admin/${esc(g)}"><b>🛡️ Администратор: ${esc(gnameOf(g))}</b><div class="muted small">Код приглашения, заявки, участники${S.gs[g].requests.length ? ` · заявок: ${S.gs[g].requests.length}` : ''}</div></a>`).join('')}
     <div class="card pad"><button class="btn alt block" data-act="signout">Выйти из аккаунта</button></div>
     <p class="muted small" style="text-align:center;margin:18px 0 6px">${esc(NAME)} · версия ${esc(CONFIG.version)}<br>Разработчик: Дрейк</p>`;
+}
+
+function notifBox() {
+  const about = '<p class="muted small">Сообщим, когда кто-то хочет обменяться желаниями, прислал подарок или код получения, готов получить подарок или уже получил его.</p>';
+  if (!('Notification' in window)) return about + '<p class="small">Этот браузер не показывает уведомления. На iPhone сначала добавьте WishMe на экран «Домой» (Поделиться → «На экран Домой») и откройте оттуда.</p>';
+  const p = Notification.permission;
+  if (p === 'granted') return about + '<p class="small"><span class="chip ok">Включены ✓</span></p>';
+  if (p === 'denied') return about + '<p class="small">Уведомления запрещены в настройках браузера для этого сайта. Разрешите их там, затем вернитесь сюда.</p>';
+  return about + '<div class="btns"><button class="btn sm" data-act="enableNotify">🔔 Включить уведомления</button></div>';
 }
 
 function viewAdmin(gid) {
@@ -630,6 +738,7 @@ function viewAdmin(gid) {
   if (!g || !adminGids().includes(gid)) return '<div class="empty">Только для администратора.</div>';
   const link = g.invite ? `${location.origin}${location.pathname}#/join/${g.invite}` : '';
   const members = Object.entries(g.members).filter(([u]) => u !== uid());
+  const meRow = `<div class="row" style="margin-top:10px">${avatar(g.members[uid()] || S.me)}<div class="grow"><b>${esc((g.members[uid()] || S.me)?.name || '')}</b> <span class="chip">это вы</span><div class="muted small">администратор</div></div></div>`;
   const d = `data-g="${esc(gid)}"`;
   return `<div class="card pad"><h3>${esc(gnameOf(gid))}</h3><h3 style="margin-top:14px">Приглашение</h3>
     <p class="muted small">Отправьте ссылку близким. Они зарегистрируются и подадут заявку, а вы подтвердите. Если ссылка попала не туда, создайте новую: старая перестанет работать.</p>
@@ -638,14 +747,24 @@ function viewAdmin(gid) {
     <div class="btns"><button class="btn sm alt" data-act="newInvite" ${d}>Создать новый код</button></div></div>
     <div class="card pad"><h3>Заявки на вступление</h3>${g.requests.length ? g.requests.map((q) => `<div class="row" style="margin-top:10px"><div class="grow"><b>${esc(q.name)}</b><div class="muted small">${ago(q.createdAt)}</div></div>
       <button class="btn sm ok" data-act="approve" ${d} data-u="${esc(q.id)}">Принять</button><button class="btn sm alt" data-act="deny" ${d} data-u="${esc(q.id)}">Отклонить</button></div>`).join('') : '<p class="muted small">Новых заявок нет.</p>'}</div>
-    <div class="card pad"><h3>Участники</h3>${members.length ? members.map(([u, m]) => `<div class="row" style="margin-top:10px">${avatar(m)}<div class="grow"><b>${esc(m.name)}</b><div class="muted small">${g.activity[u] ? 'был(а) в сети ' + ago(g.activity[u]) : 'ещё не заходил(а)'}</div></div>
-      <button class="btn sm alt" data-act="removeMember" ${d} data-u="${esc(u)}">Удалить</button></div>`).join('') : '<p class="muted small">Пока только вы.</p>'}</div>`;
+    <div class="card pad"><h3>Участники</h3>${meRow}${members.map(([u, m]) => `<div class="row" style="margin-top:10px">${avatar(m)}<div class="grow"><b>${esc(m.name)}</b><div class="muted small">${g.activity[u] ? 'был(а) в сети ' + ago(g.activity[u]) : 'ещё не заходил(а)'}</div></div>
+      <button class="btn sm alt" data-act="removeMember" ${d} data-u="${esc(u)}">Удалить</button></div>`).join('')}${members.length ? '' : '<p class="muted small">Пока только вы. Отправьте близким ссылку-приглашение.</p>'}</div>
+    <div class="card pad"><h3>Удалить группу</h3><p class="muted small">Группа исчезнет у всех участников. Желания, обмены и подарки сохранятся: они принадлежат людям, а не группе.</p>
+      <div class="btns"><button class="btn sm danger" data-act="deleteGroup" ${d}>Удалить группу</button></div></div>`;
+}
+
+// Участники группы (видны всем её участникам), «вы» — первым.
+function memberList(gid) {
+  const g = S.gs[gid];
+  const list = Object.entries(g.members).sort(([a, x], [b, y]) => (a === uid() ? -1 : b === uid() ? 1 : (x.name || '').localeCompare(y.name || '', 'ru')));
+  return `<div class="mlist">${list.map(([u, m]) => `<span class="mitem">${avatar(m)}<span>${esc(u === uid() ? 'Вы' : m.name)}${g.group?.adminUids?.includes(u) ? ' 🛡️' : ''}</span></span>`).join('')}</div>`;
 }
 
 // Мои группы: список, вступить в ещё одну, создать новую, выйти.
 function viewGroups() {
   const rows = S.groupIds.map((gid) => {
     const g = S.gs[gid]; if (!g) return '';
+    if (g.status === 'loading') return '<div class="card pad"><div class="muted">Загружаем группу…</div></div>';
     if (g.status !== 'member') {
       const denied = g.status === 'denied';
       return `<div class="card pad"><b>${denied ? 'Заявка отклонена' : 'Заявка отправлена'}</b><div class="muted small">${denied ? 'Попросите у администратора новый код.' : 'Ждём подтверждения администратора.'}</div>
@@ -654,6 +773,7 @@ function viewGroups() {
     const admin = adminGids().includes(gid);
     const n = Object.keys(g.members).length;
     return `<div class="card pad"><div class="row"><div class="grow"><b>${esc(gnameOf(gid))}</b><div class="muted small">${n} ${plural(n, ['участник', 'участника', 'участников'])}${admin ? ' · вы администратор' : ''}</div></div></div>
+      ${memberList(gid)}
       <div class="btns">${admin ? `<a class="btn sm soft" href="#/admin/${esc(gid)}">Управление</a>` : `<button class="btn sm alt" data-act="leaveGroup" data-g="${esc(gid)}">Выйти из группы</button>`}</div></div>`;
   }).join('');
   return `<div class="note">Вы можете состоять в нескольких группах: в ленте будут желания всех, с кем вы обменялись. Группы нужны только чтобы находить людей.</div>${rows}
@@ -678,6 +798,7 @@ async function loadPreview(silent) {
     if (p.title && !val('f_title')) $('f_title').value = p.title.slice(0, 120);
     if (p.price && !val('f_price')) $('f_price').value = String(p.price).slice(0, 40);
     if (p.image && /^data:image\//.test(p.image) && !S.form.image) {
+      S.form.src = p.image;
       S.form.image = await resizeImage(p.image, 640, 0.75); // ужимаем, чтобы влезло в лимит базы
       $('f_photo').innerHTML = photoPreview(S.form.image);
     }
@@ -702,6 +823,7 @@ const acts = {
     if (!gn || !cn) return toast('Введите название группы и своё имя');
     try {
       const gid = await api.createGroup(uid(), gn, myProfile(cn), S.groupIds);
+      if ($('gname')) $('gname').value = '';
       joined(gid); toast('Группа создана');
     } catch (e) { showErr(errText(e)); }
   },
@@ -724,9 +846,9 @@ const acts = {
     await run(async () => { await api.leaveGroup(gid, uid(), S.groupIds); await dropGroup(gid, false); }, 'Вы вышли из группы');
   },
   setFilter(el) { S.filter = el.dataset.g; render(true); },
-  async sendLink(el) { await run(() => api.sendLink(uid(), el.dataset.u, commonGroup(el.dataset.u)), 'Запрос отправлен'); },
+  async sendLink(el) { return run(() => api.sendLink(uid(), el.dataset.u, commonGroup(el.dataset.u)), 'Запрос отправлен'); },
   async cancelLink(el) { await run(() => api.removeLink(uid(), el.dataset.u), 'Запрос отменён'); },
-  async acceptLink(el) { await run(() => api.acceptLink(el.dataset.u, uid()), 'Теперь вы видите желания друг друга'); },
+  async acceptLink(el) { return run(() => api.acceptLink(el.dataset.u, uid()), 'Теперь вы видите желания друг друга'); },
   async declineLink(el) { await run(() => api.declineLink(el.dataset.u, uid()), 'Запрос отклонён'); },
   async removeLink(el) {
     if (!(await ask('Прекратить обмен? Вы перестанете видеть желания друг друга.'))) return;
@@ -740,7 +862,7 @@ const acts = {
   },
   async lock(el) {
     const { o, w, s } = el.dataset;
-    await run(() => api.takeLock(o, w, uid(), s), s === 'bought' ? 'Отмечено: куплено' : 'Отмечено: вы будете дарить');
+    return run(() => api.takeLock(o, w, uid(), s), s === 'bought' ? 'Отмечено: куплено' : 'Отмечено: вы будете дарить');
   },
   async unlock(el) { await run(() => api.dropLock(el.dataset.o, el.dataset.w), 'Отметка снята'); },
   copy(el) { copyText(el.dataset.t).then((ok) => toast(ok ? 'Скопировано' : 'Не удалось скопировать')); },
@@ -749,23 +871,40 @@ const acts = {
     const { o, w, shop } = el.dataset; const wish = (S.wishes[o] || []).find((x) => x.id === w);
     if (!wish) return;
     if (!(await ask(`Отправить ${nameOf(o)} уведомление, что подарок ждёт на ${shopLabel(shop)}?`))) return;
-    await run(() => api.createGift(uid(), o, wish, shop), 'Уведомление отправлено');
+    return run(() => api.createGift(uid(), o, wish, shop), 'Уведомление отправлено');
   },
-  async giftReady(el) { await run(() => api.giftReady(el.dataset.id), 'Дарителю отправлено: вы готовы получить'); },
-  async giftDone(el) { await run(() => api.giftDone(el.dataset.id), 'Приятного пользования! 🎉'); },
+  async giftReady(el) { return run(() => api.giftReady(el.dataset.id), 'Дарителю отправлено: вы готовы получить'); },
+  async giftDone(el) { return run(() => api.giftDone(el.dataset.id), 'Приятного пользования! 🎉'); },
   async giftRemove(el) { await run(() => api.removeGift(el.dataset.id)); },
   pickCode(el) { $(`code_${el.dataset.id}`)?.click(); },
 
   async approve(el) { const g = el.dataset.g, q = (S.gs[g]?.requests || []).find((x) => x.id === el.dataset.u); if (q) await run(() => api.approve(g, q), `${q.name} добавлен(а) в группу`); },
   async deny(el) { await run(() => api.deny(el.dataset.g, el.dataset.u), 'Заявка отклонена'); },
   async newInvite(el) { if (await ask('Старый код и ссылка перестанут работать. Создать новый?')) await run(() => api.newInvite(el.dataset.g, uid()), 'Новый код создан'); },
+  async deleteGroup(el) {
+    const g = el.dataset.g;
+    if (!(await ask(`Удалить группу «${gnameOf(g)}» у всех участников? Отменить это нельзя.`, 'Удалить'))) return;
+    await run(async () => { await api.deleteGroup(g, uid()); await dropGroup(g, false); location.hash = '#/groups'; }, 'Группа удалена');
+  },
   async removeMember(el) {
     const g = el.dataset.g;
     if (await ask(`Удалить ${S.gs[g]?.members[el.dataset.u]?.name} из группы «${gnameOf(g)}»?`)) await run(() => api.removeMember(g, el.dataset.u), 'Участник удалён');
   },
+  async enableNotify() {
+    try { await Notification.requestPermission(); } catch { /* старый браузер */ }
+    if ($('notifBox')) $('notifBox').innerHTML = notifBox();
+    if (Notification.permission === 'granted') systemNotify(['Уведомления включены 🔔']);
+  },
   snooze() { localStorage.setItem('remindUntil', String(Date.now() + 2 * 864e5)); render(true); },
   pickPhoto() { $('f_file').click(); },
-  clearPhoto() { S.form.image = ''; $('f_photo').innerHTML = photoPreview(''); },
+  clearPhoto() { S.form.image = ''; S.form.src = ''; $('f_photo').innerHTML = photoPreview(''); },
+  async editPhoto() {
+    const src = S.form.src || S.form.image;
+    if (!imgSrc(src)) return toast('Сначала выберите фото');
+    const cv = await cropImage(src, { aspect: 4 / 3, outW: 800, start: 'fit', title: 'Фото желания' });
+    if (!cv) return;
+    S.form.src = src; S.form.image = toJpeg(cv, 440000, 0.82); $('f_photo').innerHTML = photoPreview(S.form.image);
+  },
   pasteUrl: async () => {
     try { const t = await navigator.clipboard.readText(); const u = extractUrl(t); if (u) { $('f_url').value = u; $('f_shop').value = shopOf(u) || ''; loadPreview(); } else toast('В буфере нет ссылки'); }
     catch { toast('Вставьте ссылку вручную: нажмите и удерживайте поле'); }
@@ -780,7 +919,12 @@ const acts = {
   setEmoji(el) { S.form.avatar = el.dataset.e; S.form.photo = ''; refreshAvatarPick(); },
   setColor(el) { S.form.color = el.dataset.c; refreshAvatarPick(); },
   pickAvatar() { $('s_file').click(); },
-  clearAvatar() { S.form.avatar = ''; S.form.photo = ''; refreshAvatarPick(); },
+  clearAvatar() { S.form.avatar = ''; S.form.photo = ''; S.form.photoSrc = ''; refreshAvatarPick(); },
+  async editAvatar() {
+    const src = S.form.photoSrc || S.form.photo;
+    if (!imgSrc(src)) return toast('Сначала выберите своё фото');
+    await cropAvatar(src);
+  },
   async saveProfile() {
     const name = val('s_name'); if (!name) return toast('Введите имя');
     const f = S.form;
@@ -791,6 +935,14 @@ const acts = {
     } catch (e) { $('err').textContent = errText(e); }
   }
 };
+
+// Круглый редактор аватара; маленький результат, чтобы влез в лимит базы (20 000 символов).
+async function cropAvatar(src) {
+  const cv = await cropImage(src, { aspect: 1, round: true, outW: 128, start: 'fill', title: 'Ваш аватар' });
+  if (!cv) return;
+  S.form.photoSrc = src; S.form.photo = toJpeg(cv, 19000, 0.85);
+  refreshAvatarPick();
+}
 
 function refreshAvatarPick() {
   const f = S.form;
@@ -833,7 +985,7 @@ function ask(text, okLabel = 'Да') {
   });
 }
 async function run(fn, okMsg) {
-  try { await fn(); if (okMsg) toast(okMsg); } catch (e) { toast(errText(e)); }
+  try { await fn(); if (okMsg) toast(okMsg); return true; } catch (e) { toast(errText(e)); return false; }
 }
 
 // ---------------------------------------------------------------- события
@@ -842,16 +994,42 @@ document.addEventListener('click', (e) => {
   if (!el) return;
   if (el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault();
   const fn = acts[el.dataset.act];
-  if (fn) { e.preventDefault?.(); if (el.tagName === 'A' && el.getAttribute('href') && el.getAttribute('href') !== '#') return; fn(el); }
+  if (!fn) return;
+  e.preventDefault?.(); if (el.tagName === 'A' && el.getAttribute('href') && el.getAttribute('href') !== '#') return;
+  const fx = CELEBRATE[el.dataset.act];
+  const rect = fx && el.getBoundingClientRect();
+  const res = fn(el);
+  if (fx) Promise.resolve(res).then((ok) => { if (ok) celebrate(el, rect, fx); });
 });
+
+// Небольшой «салют» после важных действий: несколько значков разлетаются от кнопки.
+const CELEBRATE = { sendLink: '✨', acceptLink: '🤝', giftCreate: '🎁', giftReady: '📦', giftDone: '🎉', lock: '✨' };
+function celebrate(el, rect, emoji) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (el.isConnected) { el.classList.remove('done-pop'); void el.offsetWidth; el.classList.add('done-pop'); }
+  const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+  for (let i = 0; i < 7; i++) {
+    const s = document.createElement('span');
+    const a = (Math.PI * 2 * i) / 7 - Math.PI / 2, r = 38 + Math.random() * 18;
+    s.className = 'burst'; s.textContent = i % 2 ? '✨' : emoji;
+    s.style.cssText = `left:${x}px;top:${y}px;--dx:${Math.cos(a) * r}px;--dy:${Math.sin(a) * r}px`;
+    document.body.appendChild(s);
+    setTimeout(() => s.remove(), 750);
+  }
+}
 
 document.addEventListener('change', async (e) => {
   const t = e.target;
   if (t.dataset?.demoUser !== undefined) { if (t.value) { auth.signInAs(t.value); location.hash = '#/feed'; } else auth.signOut(); return; }
   if (t.id === 's_theme') { window.setThemePref(t.value); return; }
   try {
-    if (t.id === 'f_file' && t.files[0]) { S.form.image = await resizeImage(t.files[0], 640, 0.75); $('f_photo').innerHTML = photoPreview(S.form.image); }
-    else if (t.id === 's_file' && t.files[0]) { S.form.photo = await resizeImage(t.files[0], 96, 0.8); refreshAvatarPick(); }
+    if (t.id === 'f_file' && t.files[0]) {
+      S.form.src = await resizeImage(t.files[0], 1600, 0.9); // оригинал для редактора
+      S.form.image = await resizeImage(S.form.src, 640, 0.75); $('f_photo').innerHTML = photoPreview(S.form.image); t.value = '';
+    } else if (t.id === 's_file' && t.files[0]) {
+      const src = await resizeImage(t.files[0], 1200, 0.9); t.value = '';
+      await cropAvatar(src);
+    }
     else if (t.dataset?.file === 'code' && t.files[0]) {
       const img = await resizeImage(t.files[0], 1000, 0.8);
       await run(() => api.giftCode(t.dataset.id, img), 'Код отправлен');

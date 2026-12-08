@@ -25,6 +25,7 @@ export async function createFirebaseBackend(cfg, { emulator = false } = {}) {
     set: (path, data) => fsM.setDoc(ref(path), data).catch(tag('запись', path)),
     update: (path, patch) => fsM.updateDoc(ref(path), patch).catch(tag('изменение', path)),
     remove: (path) => fsM.deleteDoc(ref(path)).catch(tag('удаление', path)),
+    list: (path) => fsM.getDocs(col(path)).then((s) => s.docs.map(snap)).catch(tag('чтение', path)),
     // Создание «только если ещё нет» — для замка «буду дарить».
     create: (path, data) => fsM.runTransaction(fs, async (tx) => {
       const s = await tx.get(ref(path));

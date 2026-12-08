@@ -35,6 +35,19 @@ export function createApi(store, auth, cfg) {
       return gid;
     },
     renameGroup: (gid, name) => store.update(G(gid), { name }),
+    // Удаление группы админом: сначала всё вложенное, в конце сама группа
+    // (правила проверяют админа по документу группы, поэтому он уходит последним).
+    async deleteGroup(gid, uid) {
+      const code = (await store.get(`${G(gid)}/admin/invite`))?.code;
+      if (code) await store.remove(`invites/${code}`).catch(() => {});
+      await store.remove(`${G(gid)}/admin/invite`).catch(() => {});
+      for (const sub of ['requests', 'activity', 'members']) {
+        const list = await store.list(`${G(gid)}/${sub}`);
+        await Promise.all(list.filter((d) => !(sub === 'members' && d.id === uid)).map((d) => store.remove(`${G(gid)}/${sub}/${d.id}`)));
+      }
+      await store.remove(M(gid, uid));
+      await store.remove(G(gid));
+    },
 
     async newInvite(gid, uid) {
       const old = (await store.get(`${G(gid)}/admin/invite`))?.code;

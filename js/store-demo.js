@@ -142,6 +142,9 @@ export function createDemoStore() {
     async set(path, data) { db[path] = clone(data); persist(); notify(); },
     async update(path, patch) { if (!db[path]) throw new Error('no-document'); db[path] = { ...db[path], ...clone(patch) }; persist(); notify(); },
     async remove(path) { delete db[path]; persist(); notify(); },
+    async list(path) {
+      return children(path).filter((k) => readable(k, db[k])).map((k) => ({ id: seg(k).pop(), ...clone(db[k]) }));
+    },
     async create(path, data) {
       if (db[path]) { const e = new Error('already-exists'); e.code = 'already-exists'; throw e; }
       db[path] = clone(data); persist(); notify();

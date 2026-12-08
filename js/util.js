@@ -47,7 +47,9 @@ export function resizeImage(file, maxSide = 640, quality = 0.75) {
       const c = document.createElement('canvas');
       c.width = Math.max(1, Math.round(img.width * k));
       c.height = Math.max(1, Math.round(img.height * k));
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); // прозрачный фон PNG иначе станет чёрным
+      ctx.drawImage(img, 0, 0, c.width, c.height);
       if (!isStr) URL.revokeObjectURL(url);
       resolve(c.toDataURL('image/jpeg', quality));
     };

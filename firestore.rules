@@ -211,7 +211,8 @@ service cloud.firestore {
       allow update: if isAdmin(gid)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
         && strMin(request.resource.data.name, 1, 60);
-      allow delete: if false;
+      // Удалить группу может только её админ (приложение сначала чистит вложенные данные).
+      allow delete: if isAdmin(gid);
 
       // Заявки на вступление
       match /requests/{uid} {
@@ -278,7 +279,7 @@ service cloud.firestore {
         allow read: if verified() && (me() == uid || isAdmin(gid));
         allow create, update: if isMember(gid) && me() == uid
           && request.resource.data.keys().hasOnly(['lastSeen']);
-        allow delete: if false;
+        allow delete: if verified() && (me() == uid || isAdmin(gid));
       }
     }
   }
