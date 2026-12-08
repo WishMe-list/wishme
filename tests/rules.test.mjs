@@ -1,0 +1,428 @@
+﻿// Тесты правил безопасности Firestore.
+// Запуск:  npm run test:rules   (нужен Java 21+ и установленные зависимости)
+import { test, before, after, beforeEach, describe } from 'node:test';
+import { readFileSync } from 'node:fs';
+import {
+  initializeTestEnvironment,
+  assertSucceeds,
+  assertFails
+} from '@firebase/rules-unit-testing';
+import {
+  doc, getDoc, setDoc, updateDoc, deleteDoc, getDocs, collection, query, where, serverTimestamp
+} from 'firebase/firestore';
+
+const G = 'group_aaaaaaaaaaaaaaaaaaaaaaaa';     // id группы (>= 20 символов)
+const CODE = 'invite_bbbbbbbbbbbbbbbbbbbbbbbb';  // код приглашения
+const U = { admin: 'uAdmin', masha: 'uMasha', misha: 'uMisha', igor: 'uIgor', out: 'uOutsider', anna: 'uAnna' };
+
+let env;
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: 'demo-yawish',
+    firestore: { rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') }
+  });
+});
+after(async () => { await env.cleanup(); });
+
+// Контекст: вошёл с подтверждённой почтой / без подтверждения / аноним
+const as = (uid) => env.authenticatedContext(uid, { email_verified: true }).firestore();
+const asUnverified = (uid) => env.authenticatedContext(uid, { email_verified: false }).firestore();
+const anon = () => env.unauthenticatedContext().firestore();
+
+const member = (name, role = 'member') =>
+  ({ name, avatar: '🙂', color: '#ff6b57', photo: '', role, joinedAt: 1 });
+
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, `groups/${G}`), { name: 'Семья', adminUids: [U.admin], createdAt: 1 });
+    await setDoc(doc(db, `invites/${CODE}`), { groupId: G, createdBy: U.admin, createdAt: 1 });
+    await setDoc(doc(db, `groups/${G}/members/${U.admin}`), member('Админ', 'admin'));
+    await setDoc(doc(db, `groups/${G}/members/${U.masha}`), member('Маша'));
+    await setDoc(doc(db, `groups/${G}/members/${U.misha}`), member('Миша'));
+    await setDoc(doc(db, `groups/${G}/members/${U.igor}`), member('Игорь'));
+    // Маша и Миша обменялись желаниями. Игорь — нет.
+    await setDoc(doc(db, `links/${U.misha}_${U.masha}`),
+      { from: U.misha, to: U.masha, via: G, status: 'active', createdAt: 1 });
+    await setDoc(doc(db, `people/${U.masha}/wishes/w1`),
+      { title: 'Тёплые носки', note: 'не розовые', status: 'active', createdAt: 1 });
+    await setDoc(doc(db, `people/${U.masha}/addresses/main`), { ozon: 'Москва, Ленина 1' });
+  });
+});
+
+const wishPath = (owner, id = 'w1') => `people/${owner}/wishes/${id}`;
+
+describe('Вход и подтверждение почты', () => {
+  test('без входа нельзя ничего', async () => {
+    await assertFails(getDoc(doc(anon(), `groups/${G}`)));
+    await assertFails(getDoc(doc(anon(), `invites/${CODE}`)));
+    await assertFails(getDoc(doc(anon(), wishPath(U.masha))));
+  });
+  test('с неподтверждённой почтой нельзя ничего, даже участнику', async () => {
+    await assertFails(getDoc(doc(asUnverified(U.masha), `groups/${G}`)));
+    await assertFails(getDoc(doc(asUnverified(U.masha), wishPath(U.masha))));
+    await assertFails(getDoc(doc(asUnverified(U.out), `invites/${CODE}`)));
+    await assertFails(setDoc(doc(asUnverified(U.out), `groups/group_zzzzzzzzzzzzzzzzzzzzzz`),
+      { name: 'X', adminUids: [U.out], createdAt: 1 }));
+  });
+});
+
+describe('Группа и приглашения', () => {
+  test('посторонний не читает группу, участников и список приглашений', async () => {
+    const db = as(U.out);
+    await assertFails(getDoc(doc(db, `groups/${G}`)));
+    await assertFails(getDocs(collection(db, `groups/${G}/members`)));
+    await assertFails(getDocs(collection(db, 'invites')));
+  });
+  test('посторонний может прочитать приглашение, только зная код', async () => {
+    await assertSucceeds(getDoc(doc(as(U.out), `invites/${CODE}`)));
+  });
+  test('участник читает группу и список участников', async () => {
+    const db = as(U.masha);
+    await assertSucceeds(getDoc(doc(db, `groups/${G}`)));
+    await assertSucceeds(getDocs(collection(db, `groups/${G}/members`)));
+  });
+  test('любой подтверждённый пользователь может создать СВОЮ группу', async () => {
+    const id = 'group_cccccccccccccccccccccc';
+    await assertSucceeds(setDoc(doc(as(U.out), `groups/${id}`), { name: 'Моя', adminUids: [U.out], createdAt: 1 }));
+  });
+  test('нельзя создать группу, назначив админом другого, или с коротким id', async () => {
+    await assertFails(setDoc(doc(as(U.out), `groups/group_cccccccccccccccccccccc`), { name: 'Моя', adminUids: [U.masha], createdAt: 1 }));
+    await assertFails(setDoc(doc(as(U.out), `groups/short`), { name: 'Моя', adminUids: [U.out], createdAt: 1 }));
+  });
+  test('только админ создаёт и удаляет приглашения', async () => {
+    const code2 = 'invite_dddddddddddddddddddddd';
+    await assertFails(setDoc(doc(as(U.masha), `invites/${code2}`), { groupId: G, createdBy: U.masha, createdAt: 1 }));
+    await assertSucceeds(setDoc(doc(as(U.admin), `invites/${code2}`), { groupId: G, createdBy: U.admin, createdAt: 1 }));
+    await assertFails(deleteDoc(doc(as(U.masha), `invites/${CODE}`)));
+    await assertSucceeds(deleteDoc(doc(as(U.admin), `invites/${CODE}`)));
+  });
+  test('админ не может сделать админом себя в чужой группе', async () => {
+    await assertFails(updateDoc(doc(as(U.masha), `groups/${G}`), { adminUids: [U.masha] }));
+    await assertFails(updateDoc(doc(as(U.admin), `groups/${G}`), { adminUids: [U.admin, U.out] }));
+    await assertSucceeds(updateDoc(doc(as(U.admin), `groups/${G}`), { name: 'Новая семья' }));
+  });
+});
+
+describe('Заявки и подтверждение админом', () => {
+  test('заявку можно подать с верным кодом и только за себя', async () => {
+    const db = as(U.out);
+    await assertSucceeds(setDoc(doc(db, `groups/${G}/requests/${U.out}`),
+      { name: 'Новичок', status: 'pending', code: CODE, createdAt: 1 }));
+  });
+  test('заявка с неверным кодом, за другого или сразу «одобрена» — отказ', async () => {
+    const db = as(U.out);
+    await assertFails(setDoc(doc(db, `groups/${G}/requests/${U.out}`),
+      { name: 'Н', status: 'pending', code: 'invite_wrong_wrong_wrong_wrong', createdAt: 1 }));
+    await assertFails(setDoc(doc(db, `groups/${G}/requests/${U.anna}`),
+      { name: 'Н', status: 'pending', code: CODE, createdAt: 1 }));
+    await assertFails(setDoc(doc(db, `groups/${G}/requests/${U.out}`),
+      { name: 'Н', status: 'approved', code: CODE, createdAt: 1 }));
+  });
+  test('сам себя в участники записать нельзя', async () => {
+    await assertFails(setDoc(doc(as(U.out), `groups/${G}/members/${U.out}`), member('Хакер', 'admin')));
+    await assertFails(setDoc(doc(as(U.out), `groups/${G}/members/${U.out}`), member('Хакер')));
+  });
+  test('заявку читает только её автор и админ; одобряет только админ', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `groups/${G}/requests/${U.out}`),
+        { name: 'Новичок', status: 'pending', code: CODE, createdAt: 1 });
+    });
+    await assertSucceeds(getDoc(doc(as(U.out), `groups/${G}/requests/${U.out}`)));
+    await assertSucceeds(getDoc(doc(as(U.admin), `groups/${G}/requests/${U.out}`)));
+    await assertFails(getDoc(doc(as(U.masha), `groups/${G}/requests/${U.out}`)));
+    await assertFails(updateDoc(doc(as(U.out), `groups/${G}/requests/${U.out}`), { status: 'approved' }));
+    await assertFails(updateDoc(doc(as(U.masha), `groups/${G}/requests/${U.out}`), { status: 'approved' }));
+    await assertSucceeds(updateDoc(doc(as(U.admin), `groups/${G}/requests/${U.out}`), { status: 'approved' }));
+  });
+  test('админ создаёт участника только после одобрения заявки', async () => {
+    const db = as(U.admin);
+    await assertFails(setDoc(doc(db, `groups/${G}/members/${U.out}`), member('Новичок')));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `groups/${G}/requests/${U.out}`),
+        { name: 'Новичок', status: 'approved', code: CODE, createdAt: 1 });
+    });
+    await assertSucceeds(setDoc(doc(db, `groups/${G}/members/${U.out}`), member('Новичок')));
+    // и теперь новичок видит группу
+    await assertSucceeds(getDoc(doc(as(U.out), `groups/${G}`)));
+  });
+  test('участник не может создать другого участника', async () => {
+    await assertFails(setDoc(doc(as(U.masha), `groups/${G}/members/${U.anna}`), member('Анна')));
+  });
+});
+
+describe('Профиль участника', () => {
+  test('участник правит имя и аватар, но не роль и не чужую визитку', async () => {
+    const mdoc = doc(as(U.masha), `groups/${G}/members/${U.masha}`);
+    await assertSucceeds(updateDoc(mdoc, { name: 'Мария', avatar: '🦊' }));
+    await assertFails(updateDoc(mdoc, { role: 'admin' }));
+    await assertFails(updateDoc(mdoc, { joinedAt: 5 }));
+    await assertFails(updateDoc(mdoc, { hack: 'x' }));
+    await assertFails(updateDoc(doc(as(U.masha), `groups/${G}/members/${U.misha}`), { name: 'Взлом' }));
+  });
+  test('удалить участника может админ, но не другой участник', async () => {
+    await assertFails(deleteDoc(doc(as(U.misha), `groups/${G}/members/${U.masha}`)));
+    await assertSucceeds(deleteDoc(doc(as(U.admin), `groups/${G}/members/${U.masha}`)));
+  });
+});
+
+describe('Желания и обмен', () => {
+  test('владелец читает и пишет свои желания', async () => {
+    const db = as(U.masha);
+    await assertSucceeds(getDoc(doc(db, wishPath(U.masha))));
+    await assertSucceeds(setDoc(doc(db, wishPath(U.masha, 'w2')), { title: 'Книга', status: 'active', createdAt: 1 }));
+    await assertSucceeds(deleteDoc(doc(db, wishPath(U.masha, 'w2'))));
+  });
+  test('чужие желания нельзя ни писать, ни менять', async () => {
+    await assertFails(setDoc(doc(as(U.misha), wishPath(U.masha, 'w9')), { title: 'Подмена', status: 'active', createdAt: 1 }));
+    await assertFails(updateDoc(doc(as(U.misha), wishPath(U.masha)), { title: 'Взлом' }));
+    await assertFails(deleteDoc(doc(as(U.misha), wishPath(U.masha))));
+  });
+  test('с подтверждённым обменом желания видны (в обе стороны)', async () => {
+    await assertSucceeds(getDoc(doc(as(U.misha), wishPath(U.masha))));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), wishPath(U.misha)), { title: 'Часы', status: 'active', createdAt: 1 });
+    });
+    await assertSucceeds(getDoc(doc(as(U.masha), wishPath(U.misha))));
+  });
+  test('БЕЗ обмена желания НЕ видны: ни документ, ни список', async () => {
+    const db = as(U.igor);
+    await assertFails(getDoc(doc(db, wishPath(U.masha))));
+    await assertFails(getDocs(collection(db, `people/${U.masha}/wishes`)));
+    await assertFails(getDoc(doc(db, `people/${U.masha}/addresses/main`)));
+  });
+  test('посторонний (не из группы) не видит желания, даже зная пути', async () => {
+    await assertFails(getDoc(doc(as(U.out), wishPath(U.masha))));
+  });
+  test('запрос на обмен не открывает доступ, пока адресат не принял', async () => {
+    const db = as(U.igor);
+    await assertSucceeds(setDoc(doc(db, `links/${U.igor}_${U.masha}`),
+      { from: U.igor, to: U.masha, via: G, status: 'pending', createdAt: 1 }));
+    await assertFails(getDoc(doc(db, wishPath(U.masha))));
+  });
+  test('нельзя создать запрос сразу «active», от чужого имени или с неверным id', async () => {
+    const db = as(U.igor);
+    await assertFails(setDoc(doc(db, `links/${U.igor}_${U.masha}`),
+      { from: U.igor, to: U.masha, via: G, status: 'active', createdAt: 1 }));
+    await assertFails(setDoc(doc(db, `links/${U.misha}_${U.igor}`),
+      { from: U.misha, to: U.igor, via: G, status: 'pending', createdAt: 1 }));
+    await assertFails(setDoc(doc(db, `links/wrongid`),
+      { from: U.igor, to: U.masha, via: G, status: 'pending', createdAt: 1 }));
+  });
+  test('принять может только адресат; отправитель — нет; после принятия видно', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `links/${U.igor}_${U.masha}`),
+        { from: U.igor, to: U.masha, via: G, status: 'pending', createdAt: 1 });
+    });
+    const lp = `links/${U.igor}_${U.masha}`;
+    await assertFails(updateDoc(doc(as(U.igor), lp), { status: 'active' }));
+    await assertFails(updateDoc(doc(as(U.misha), lp), { status: 'active' }));
+    await assertSucceeds(updateDoc(doc(as(U.masha), lp), { status: 'active' }));
+    await assertSucceeds(getDoc(doc(as(U.igor), wishPath(U.masha))));
+  });
+  test('отклонённый запрос нельзя снять отправителю и отправить заново', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `links/${U.igor}_${U.masha}`),
+        { from: U.igor, to: U.masha, via: G, status: 'declined', createdAt: 1 });
+    });
+    const lp = `links/${U.igor}_${U.masha}`;
+    await assertFails(deleteDoc(doc(as(U.igor), lp)));
+    await assertFails(setDoc(doc(as(U.igor), lp), { from: U.igor, to: U.masha, via: G, status: 'pending', createdAt: 2 }));
+    await assertFails(getDoc(doc(as(U.igor), wishPath(U.masha))));
+  });
+  test('любая из сторон может разорвать обмен; доступ пропадает у обоих', async () => {
+    await assertSucceeds(deleteDoc(doc(as(U.masha), `links/${U.misha}_${U.masha}`)));
+    await assertFails(getDoc(doc(as(U.misha), wishPath(U.masha))));
+  });
+  test('чужую связь читать нельзя', async () => {
+    await assertFails(getDoc(doc(as(U.igor), `links/${U.misha}_${U.masha}`)));
+  });
+  test('создать запрос на обмен можно только с тем, кто в той же группе (via)', async () => {
+    const other = 'group_ffffffffffffffffffffff';
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `groups/${other}`), { name: 'Друзья', adminUids: [U.anna], createdAt: 1 });
+      await setDoc(doc(ctx.firestore(), `groups/${other}/members/${U.anna}`), member('Анна', 'admin'));
+      await setDoc(doc(ctx.firestore(), `groups/${other}/members/${U.masha}`), member('Маша'));
+    });
+    // Маша с Анной состоят в группе «Друзья» — запрос через неё разрешён
+    await assertSucceeds(setDoc(doc(as(U.masha), `links/${U.masha}_${U.anna}`),
+      { from: U.masha, to: U.anna, via: other, status: 'pending', createdAt: 1 }));
+    // но указать группу, где адресата нет, нельзя
+    await assertFails(setDoc(doc(as(U.igor), `links/${U.igor}_${U.anna}`),
+      { from: U.igor, to: U.anna, via: other, status: 'pending', createdAt: 1 }));
+    await assertFails(setDoc(doc(as(U.igor), `links/${U.igor}_${U.anna}`),
+      { from: U.igor, to: U.anna, via: G, status: 'pending', createdAt: 1 }));
+    // посторонний вообще не может предложить обмен
+    await assertFails(setDoc(doc(as(U.out), `links/${U.out}_${U.masha}`),
+      { from: U.out, to: U.masha, via: G, status: 'pending', createdAt: 1 }));
+  });
+  test('обмен не привязан к группе: после выхода из группы доступ сохраняется, пока обмен жив', async () => {
+    await assertSucceeds(getDoc(doc(as(U.misha), wishPath(U.masha))));
+    await env.withSecurityRulesDisabled(async (ctx) => { await deleteDoc(doc(ctx.firestore(), `groups/${G}/members/${U.misha}`)); });
+    await assertSucceeds(getDoc(doc(as(U.misha), wishPath(U.masha))));
+    // а чтобы это прекратить, достаточно разорвать обмен
+    await assertSucceeds(deleteDoc(doc(as(U.masha), `links/${U.misha}_${U.masha}`)));
+    await assertFails(getDoc(doc(as(U.misha), wishPath(U.masha))));
+  });
+  test('группа сама по себе желания не открывает: коллега по группе без обмена не видит', async () => {
+    await assertFails(getDoc(doc(as(U.admin), wishPath(U.masha))));
+  });  test('картинка слишком большого размера отклоняется', async () => {
+    await assertFails(setDoc(doc(as(U.masha), wishPath(U.masha, 'big')),
+      { title: 'Огромное', image: 'x'.repeat(460000), status: 'active', createdAt: 1 }));
+    await assertFails(setDoc(doc(as(U.masha), wishPath(U.masha, 'extra')),
+      { title: 'Лишнее поле', hack: 1, status: 'active', createdAt: 1 }));
+  });
+});
+
+describe('Адреса пунктов выдачи', () => {
+  test('видит владелец и тот, у кого обмен; остальные — нет', async () => {
+    const p = `people/${U.masha}/addresses/main`;
+    await assertSucceeds(getDoc(doc(as(U.masha), p)));
+    await assertSucceeds(getDoc(doc(as(U.misha), p)));
+    await assertFails(getDoc(doc(as(U.igor), p)));
+    await assertFails(setDoc(doc(as(U.misha), p), { ozon: 'Подмена' }));
+    await assertSucceeds(setDoc(doc(as(U.masha), p), { ozon: 'Новый адрес', wb: 'WB 5' }));
+  });
+});
+
+describe('Отметки о подарках: владелец ничего не видит', () => {
+  const cp = (id) => `people/${U.masha}/claims/${id}`;
+  const claim = (status = 'looking') => ({ wishId: 'w1', by: U.misha, kind: 'claim', status, createdAt: 1 });
+  const lock = (by, status = 'will') => ({ wishId: 'w1', by, kind: 'lock', status, createdAt: 1 });
+
+  test('тот, кто видит список, ставит отметку; владелец НЕ читает', async () => {
+    await assertSucceeds(setDoc(doc(as(U.misha), cp(`w1__${U.misha}`)), claim()));
+    await assertFails(getDoc(doc(as(U.masha), cp(`w1__${U.misha}`))));
+    await assertFails(getDocs(collection(as(U.masha), `people/${U.masha}/claims`)));
+  });
+  test('владелец не может ставить отметки на свои желания', async () => {
+    await assertFails(setDoc(doc(as(U.masha), cp(`w1__${U.masha}`)),
+      { wishId: 'w1', by: U.masha, kind: 'claim', status: 'looking', createdAt: 1 }));
+  });
+  test('тот, кто не видит список, не ставит и не читает отметки', async () => {
+    await assertFails(setDoc(doc(as(U.igor), cp(`w1__${U.igor}`)),
+      { wishId: 'w1', by: U.igor, kind: 'claim', status: 'looking', createdAt: 1 }));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), cp(`w1__${U.misha}`)), claim());
+    });
+    await assertFails(getDoc(doc(as(U.igor), cp(`w1__${U.misha}`))));
+  });
+  test('нельзя поставить отметку от чужого имени или с чужим id', async () => {
+    await assertFails(setDoc(doc(as(U.misha), cp(`w1__${U.admin}`)), claim()));
+    await assertFails(setDoc(doc(as(U.misha), cp('w1__lock')), claim()));
+    await assertFails(setDoc(doc(as(U.misha), cp(`w1__${U.misha}`)), { ...claim(), by: U.admin }));
+  });
+  test('замок: «буду дарить» берёт только один, второй получает отказ', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `groups/${G}/members/${U.anna}`), member('Анна'));
+      await setDoc(doc(ctx.firestore(), `links/${U.anna}_${U.masha}`),
+        { from: U.anna, to: U.masha, via: G, status: 'active', createdAt: 1 });
+    });
+    await assertSucceeds(setDoc(doc(as(U.misha), cp('w1__lock')), lock(U.misha)));
+    await assertFails(setDoc(doc(as(U.anna), cp('w1__lock')), lock(U.anna)));
+    await assertFails(updateDoc(doc(as(U.anna), cp('w1__lock')), { by: U.anna }));
+    await assertFails(deleteDoc(doc(as(U.anna), cp('w1__lock'))));
+    // сам хозяин замка повышает статус и снимает замок
+    await assertSucceeds(updateDoc(doc(as(U.misha), cp('w1__lock')), { status: 'bought' }));
+    await assertSucceeds(deleteDoc(doc(as(U.misha), cp('w1__lock'))));
+    await assertSucceeds(setDoc(doc(as(U.anna), cp('w1__lock')), lock(U.anna)));
+  });
+  test('нельзя подменить тип отметки при обновлении', async () => {
+    await assertSucceeds(setDoc(doc(as(U.misha), cp(`w1__${U.misha}`)), claim()));
+    await assertFails(updateDoc(doc(as(U.misha), cp(`w1__${U.misha}`)), { kind: 'lock', status: 'bought' }));
+    await assertFails(updateDoc(doc(as(U.misha), cp(`w1__${U.misha}`)), { status: 'whatever' }));
+  });
+});
+
+describe('Подарки на пункт выдачи', () => {
+  const gp = (id) => `gifts/${id}`;
+  const gift = () => ({ from: U.misha, to: U.masha, wishId: 'w1', wishTitle: 'Тёплые носки', shop: 'ozon', status: 'sent', createdAt: 1 });
+  const seed = async (data = gift()) => env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), gp('g1')), data);
+  });
+
+  test('подарок создаёт только тот, кто видит список получателя', async () => {
+    await assertSucceeds(setDoc(doc(as(U.misha), gp('g1')), gift()));
+    await assertFails(setDoc(doc(as(U.igor), gp('g2')), { ...gift(), from: U.igor }));
+    await assertFails(setDoc(doc(as(U.misha), gp('g3')), { ...gift(), from: U.admin }));
+    await assertFails(setDoc(doc(as(U.misha), gp('g4')), { ...gift(), status: 'ready' }));
+    await assertFails(setDoc(doc(as(U.misha), gp('g5')), { ...gift(), shop: 'ebay' }));
+  });
+  test('читают только даритель и получатель', async () => {
+    await seed();
+    await assertSucceeds(getDoc(doc(as(U.misha), gp('g1'))));
+    await assertSucceeds(getDoc(doc(as(U.masha), gp('g1'))));
+    await assertFails(getDoc(doc(as(U.igor), gp('g1'))));
+    await assertFails(getDoc(doc(as(U.admin), gp('g1'))));
+    await assertSucceeds(getDocs(query(collection(as(U.masha), `gifts`), where('to', '==', U.masha))));
+    await assertFails(getDocs(collection(as(U.igor), `gifts`)));
+  });
+  test('«Готов получить» нажимает только получатель', async () => {
+    await seed();
+    await assertFails(updateDoc(doc(as(U.misha), gp('g1')), { status: 'ready', readyAt: 2 }));
+    await assertFails(updateDoc(doc(as(U.igor), gp('g1')), { status: 'ready', readyAt: 2 }));
+    await assertSucceeds(updateDoc(doc(as(U.masha), gp('g1')), { status: 'ready', readyAt: 2 }));
+  });
+  test('код получения прикладывается только когда получатель готов', async () => {
+    await seed();
+    await assertFails(updateDoc(doc(as(U.misha), gp('g1')), { codeImage: 'data:image/jpeg;base64,AAA', codeAt: 3 }));
+    await seed({ ...gift(), status: 'ready' });
+    await assertSucceeds(updateDoc(doc(as(U.misha), gp('g1')), { codeImage: 'data:image/jpeg;base64,AAA', codeAt: 3 }));
+    await assertFails(updateDoc(doc(as(U.masha), gp('g1')), { codeImage: 'data:image/jpeg;base64,BBB', codeAt: 4 }));
+    await assertFails(updateDoc(doc(as(U.misha), gp('g1')), { to: U.igor }));
+  });
+  test('получатель отмечает «получено» только из статуса «готов»', async () => {
+    await seed({ ...gift(), status: 'ready' });
+    await assertSucceeds(updateDoc(doc(as(U.masha), gp('g1')), { status: 'done', doneAt: 5 }));
+    await assertFails(updateDoc(doc(as(U.masha), gp('g1')), { status: 'sent' }));
+  });
+});
+
+describe('Создание группы целиком (как делает приложение)', () => {
+  test('новый пользователь проходит все шаги: группа, участник, users, приглашение, чтение кода', async () => {
+    const db = as(U.out); const gid = 'group_newnewnewnewnewnewnew';
+    await assertSucceeds(setDoc(doc(db, `groups/${gid}`), { name: 'Новая', adminUids: [U.out], createdAt: 1 }));
+    await assertSucceeds(setDoc(doc(db, `groups/${gid}/members/${U.out}`),
+      { name: 'Я', avatar: '', color: '#ef4444', photo: '', role: 'admin', joinedAt: 1 }));
+    await assertSucceeds(setDoc(doc(db, `users/${U.out}`), { groupIds: [gid] }));
+    await assertSucceeds(getDoc(doc(db, `groups/${gid}/admin/invite`)));          // чтение (документа ещё нет)
+    await assertSucceeds(setDoc(doc(db, `invites/invite_eeeeeeeeeeeeeeeeeeeeeeee`), { groupId: gid, createdBy: U.out, createdAt: 1 }));
+    await assertSucceeds(setDoc(doc(db, `groups/${gid}/admin/invite`), { code: 'invite_eeeeeeeeeeeeeeeeeeeeeeee' }));
+    await assertSucceeds(getDoc(doc(db, `groups/${gid}/admin/invite`)));
+    await assertSucceeds(getDoc(doc(db, `groups/${gid}`)));
+  });
+  test('код приглашения в admin/invite не читают ни участники, ни посторонние', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `groups/${G}/admin/invite`), { code: CODE });
+    });
+    await assertSucceeds(getDoc(doc(as(U.admin), `groups/${G}/admin/invite`)));
+    await assertFails(getDoc(doc(as(U.masha), `groups/${G}/admin/invite`)));
+    await assertFails(getDoc(doc(as(U.out), `groups/${G}/admin/invite`)));
+    await assertFails(setDoc(doc(as(U.masha), `groups/${G}/admin/invite`), { code: 'x' }));
+  });
+});
+
+describe('Активность', () => {
+  test('«был в сети» видят сам человек и админ', async () => {
+    await assertSucceeds(setDoc(doc(as(U.masha), `groups/${G}/activity/${U.masha}`), { lastSeen: 1 }));
+    await assertSucceeds(getDoc(doc(as(U.admin), `groups/${G}/activity/${U.masha}`)));
+    await assertFails(getDoc(doc(as(U.misha), `groups/${G}/activity/${U.masha}`)));
+    await assertFails(setDoc(doc(as(U.misha), `groups/${G}/activity/${U.masha}`), { lastSeen: 1 }));
+  });
+});
+
+describe('Всё остальное закрыто', () => {
+  test('неизвестные коллекции недоступны', async () => {
+    await assertFails(getDoc(doc(as(U.admin), 'secrets/x')));
+    await assertFails(setDoc(doc(as(U.admin), 'secrets/x'), { a: 1 }));
+  });
+  test('users/{uid}: только свой документ', async () => {
+    await assertSucceeds(setDoc(doc(as(U.masha), `users/${U.masha}`), { groupIds: [G] }));
+    await assertFails(getDoc(doc(as(U.misha), `users/${U.masha}`)));
+    await assertFails(setDoc(doc(as(U.misha), `users/${U.masha}`), { groupIds: [G] }));
+  });
+});
+
+
