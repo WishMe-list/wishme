@@ -37,28 +37,20 @@ export async function createFirebaseBackend(cfg, { emulator = false } = {}) {
     },
     watchCol(path, filters, cb) {
       const q = fsM.query(col(path), ...(filters || []).map(([f, op, v]) => fsM.where(f, op, v)));
-      return fsM.onSnapshot(q, (s) => cb(s.docs.map(snap)), (e) => { console.warn('watchCol', path, e.code); cb([]); });
+      // Второй аргумент: сведения о снимке. По неполным данным (из кэша или при ошибке) ничего не чистим.
+      return fsM.onSnapshot(q, (s) => cb(s.docs.map(snap), { fromCache: s.metadata.fromCache }),
+        (e) => { console.warn('watchCol', path, e.code); cb([], { error: true }); });
     }
   };
 
-  const userOf = (u) => u && ({ uid: u.uid, email: u.email, emailVerified: u.emailVerified, displayName: u.displayName });
+  const userOf = (u) => u && ({ uid: u.uid, email: u.email, displayName: u.displayName });
   const authApi = {
     current: () => userOf(auth.currentUser),
     onChange: (cb) => authM.onAuthStateChanged(auth, (u) => cb(userOf(u))),
-    signUp: async (email, password) => {
-      const c = await authM.createUserWithEmailAndPassword(auth, email, password);
-      await authM.sendEmailVerification(c.user);
-    },
+    // Только почта и пароль: письмо с подтверждением не отправляем.
+    signUp: (email, password) => authM.createUserWithEmailAndPassword(auth, email, password),
     signIn: (email, password) => authM.signInWithEmailAndPassword(auth, email, password),
     signInGoogle: () => authM.signInWithPopup(auth, new authM.GoogleAuthProvider()),
-    resendVerification: () => authM.sendEmailVerification(auth.currentUser),
-    // После подтверждения почты нужно обновить пользователя и токен — иначе правила
-    // ещё будут видеть email_verified = false.
-    async refreshVerification() {
-      await auth.currentUser.reload();
-      await auth.currentUser.getIdToken(true);
-      return userOf(auth.currentUser);
-    },
     resetPassword: (email) => authM.sendPasswordResetEmail(auth, email),
     signOut: () => authM.signOut(auth),
     getIdToken: () => auth.currentUser.getIdToken()

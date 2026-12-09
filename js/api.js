@@ -41,6 +41,7 @@ export function createApi(store, auth, cfg) {
       const code = (await store.get(`${G(gid)}/admin/invite`))?.code;
       if (code) await store.remove(`invites/${code}`).catch(() => {});
       await store.remove(`${G(gid)}/admin/invite`).catch(() => {});
+      // (Правила разрешают удалять группу, пока в ней один админ: другие сначала выходят сами.)
       for (const sub of ['requests', 'activity', 'members']) {
         const list = await store.list(`${G(gid)}/${sub}`);
         await Promise.all(list.filter((d) => !(sub === 'members' && d.id === uid)).map((d) => store.remove(`${G(gid)}/${sub}/${d.id}`)));
@@ -82,7 +83,14 @@ export function createApi(store, auth, cfg) {
     watchMembers: (gid, cb) => store.watchCol(`${G(gid)}/members`, [], cb),
     watchMember: (gid, uid, cb) => store.watchDoc(M(gid, uid), cb),
     removeMember: (gid, uid) => store.remove(M(gid, uid)),
-    async leaveGroup(gid, uid, ids) {
+    // Передать часть полномочий: добавить участника в админы (id дописывается в конец, как требуют правила).
+    addAdmin: (gid, adminUids, uid) => store.update(G(gid), { adminUids: [...adminUids, uid] }),
+    // Выход из группы. Админ сначала снимает с себя права; последнему админу выйти нельзя.
+    async leaveGroup(gid, uid, ids, adminUids = []) {
+      if (adminUids.includes(uid)) {
+        if (adminUids.length < 2) { const e = new Error('Вы единственный администратор: назначьте другого или удалите группу'); e.code = 'last-admin'; throw e; }
+        await store.update(G(gid), { adminUids: adminUids.filter((x) => x !== uid) });
+      }
       await store.remove(M(gid, uid));
       await api.setGroupIds(uid, ids.filter((x) => x !== gid));
     },
@@ -99,29 +107,45 @@ export function createApi(store, auth, cfg) {
     // ---------- Обмен желаниями (общий для всех групп) ----------
     watchLinksFrom: (me, cb) => store.watchCol('links', [['from', '==', me]], cb),
     watchLinksTo: (me, cb) => store.watchCol('links', [['to', '==', me]], cb),
-    sendLink: (me, to, via) => store.set(`links/${me}_${to}`, { from: me, to, via, status: 'pending', createdAt: now() }),
-    acceptLink: (from, me) => store.update(`links/${from}_${me}`, { status: 'active' }),
-    declineLink: (from, me) => store.update(`links/${from}_${me}`, { status: 'declined' }),
+    async sendLink(me, to, via) { await store.set(`links/${me}_${to}`, { from: me, to, via, status: 'pending', createdAt: now() }); api.ping({ type: 'link', id: `${me}_${to}`, stage: 'request' }); },
+    async acceptLink(from, me) { await store.update(`links/${from}_${me}`, { status: 'active' }); api.ping({ type: 'link', id: `${from}_${me}`, stage: 'accepted' }); },
+    declineLink: (from, me) => store.update(`links/${from}_${me}`, { status: 'declined', declinedAt: now() }),
+    // Повторный запрос после отказа (правила разрешают отправителю убрать отклонённый запрос через 30 дней).
+    async resendLink(me, to, via) { await store.remove(`links/${me}_${to}`); return api.sendLink(me, to, via); },
     removeLink: (from, to) => store.remove(`links/${from}_${to}`),
 
     // ---------- Желания ----------
     watchWishes: (owner, cb) => store.watchCol(`${P(owner)}/wishes`, [], cb),
+    // Желание хранится в двух частях: сам документ (с лёгким превью thumb) и полное фото
+    // в people/{owner}/images/{id}. Так списки и лента не тянут тяжёлые картинки.
+    // data.image: строка — записать фото; '' — убрать; undefined — не трогать.
     async saveWish(owner, id, data) {
       const clean = {};
-      for (const k of ['title', 'url', 'note', 'image', 'price', 'shop']) if (data[k]) clean[k] = data[k];
+      for (const k of ['title', 'url', 'note', 'price', 'shop', 'thumb']) if (data[k]) clean[k] = data[k];
       clean.status = data.status || 'active';
       clean.updatedAt = now();
-      if (id) {
-        const path = `${P(owner)}/wishes/${id}`;
-        const old = await store.get(path);
-        await store.set(path, { ...clean, createdAt: old?.createdAt || now() });
-        return id;
-      }
-      const nid = 'w' + randomId(14);
-      await store.set(`${P(owner)}/wishes/${nid}`, { ...clean, createdAt: now() });
-      return nid;
+      const wid = id || 'w' + randomId(14);
+      const path = `${P(owner)}/wishes/${wid}`;
+      const imgPath = `${P(owner)}/images/${wid}`;
+      // Сначала фото, потом желание: желание никогда не ссылается на ещё не записанную картинку.
+      if (data.image) await store.set(imgPath, { data: data.image });
+      else if (data.image === '') await store.remove(imgPath).catch(() => {});
+      const old = id ? await store.get(path) : null;
+      await store.set(path, { ...clean, createdAt: old?.createdAt || now() });
+      return wid;
     },
-    deleteWish: (owner, id) => store.remove(`${P(owner)}/wishes/${id}`),
+    setWishStatus: (owner, id, status) => store.update(`${P(owner)}/wishes/${id}`, { status, updatedAt: now() }),
+    async deleteWish(owner, id) {
+      await store.remove(`${P(owner)}/wishes/${id}`);
+      await store.remove(`${P(owner)}/images/${id}`).catch(() => {});
+    },
+    async getImage(owner, id) { return (await store.get(`${P(owner)}/images/${id}`))?.data || ''; },
+    // Перенос желания старого формата (фото внутри документа) в новый: тяжёлое фото уходит в images.
+    async migrateWish(owner, w, thumb) {
+      await store.set(`${P(owner)}/images/${w.id}`, { data: w.image });
+      const { image, id, ...rest } = w;
+      await store.set(`${P(owner)}/wishes/${w.id}`, { ...rest, thumb });
+    },
 
     // ---------- Отметки о подарках (владелец их не видит) ----------
     watchClaims: (owner, cb) => store.watchCol(`${P(owner)}/claims`, [], cb),
@@ -131,6 +155,28 @@ export function createApi(store, auth, cfg) {
         ? store.set(path, { wishId, by: me, kind: 'claim', status, createdAt: now() })
         : store.remove(path);
     },
+    // Скидываемся: моя сумма и/или цена подарка (если владелец её не указал) пишутся в мою же отметку.
+    setPool: (owner, wishId, me, patch) => store.update(`${P(owner)}/claims/${wishId}__${me}`, patch),
+    // Передумал(а): если сумма уже была названа — отметка остаётся со статусом «out» (остальные участники получат уведомление), иначе просто удаляется.
+    async leavePool(owner, wishId, me, announced) {
+      const path = `${P(owner)}/claims/${wishId}__${me}`;
+      if (!announced) return store.remove(path);
+      await store.update(path, { status: 'out', outAt: now() });
+      api.ping({ type: 'poolout', owner, wishId });
+    },
+    // ---------- Push (Cloudflare Worker, worker/push.js) ----------
+    // Запрос к Worker'у с токеном входа. В демо и без адреса Worker'а ничего не делает.
+    async pushCall(path, body) {
+      if (store.mode === 'demo' || !cfg.push?.url) return null;
+      const r = await fetch(cfg.push.url.replace(/\/$/, '') + path, { method: 'POST', headers: { Authorization: `Bearer ${await auth.getIdToken()}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error('push ' + r.status);
+      return r.json();
+    },
+    // Сообщить Worker'у о событии. Он сам проверит его в базе и решит, кого уведомить; сбой не должен мешать действию.
+    ping: (ev) => { api.pushCall('/event', ev).catch(() => {}); },
+    // ---------- День рождения (день и месяц, «ММ-ДД») ----------
+    watchInfo: (owner, cb) => store.watchDoc(`${P(owner)}/info/main`, cb),
+    setBirthday: (me, mmdd) => store.set(`${P(me)}/info/main`, { birthday: mmdd }),
     // «Буду дарить» / «Куплено»: замок на желание. Занять может только один.
     async takeLock(owner, wishId, me, status) {
       const path = `${P(owner)}/claims/${wishId}__lock`;
@@ -143,12 +189,22 @@ export function createApi(store, auth, cfg) {
     // ---------- Доставка подарка ----------
     watchGiftsTo: (me, cb) => store.watchCol('gifts', [['to', '==', me]], cb),
     watchGiftsFrom: (me, cb) => store.watchCol('gifts', [['from', '==', me]], cb),
-    createGift: (me, to, wish, shop) => store.set(`gifts/g${randomId(14)}`,
-      { from: me, to, wishId: wish.id, wishTitle: wish.title, shop, status: 'sent', createdAt: now() }),
-    giftReady: (id) => store.update(`gifts/${id}`, { status: 'ready', readyAt: now() }),
-    giftCode: (id, img) => store.update(`gifts/${id}`, { codeImage: img, codeAt: now() }),
-    giftDone: (id) => store.update(`gifts/${id}`, { status: 'done', doneAt: now() }),
+    async createGift(me, to, wish, shop) {
+      const id = `g${randomId(14)}`;
+      await store.set(`gifts/${id}`, { from: me, to, wishId: wish.id, wishTitle: wish.title, shop, status: 'sent', createdAt: now() });
+      api.ping({ type: 'gift', id, stage: 'created' });
+    },
+    async giftReady(id) { await store.update(`gifts/${id}`, { status: 'ready', readyAt: now() }); api.ping({ type: 'gift', id, stage: 'ready' }); },
+    async giftCode(id, img) { await store.update(`gifts/${id}`, { codeImage: img, codeAt: now() }); api.ping({ type: 'gift', id, stage: 'code' }); },
+    // Получено: код получения больше не нужен — затираем его, чтобы он не хранился в базе.
+    async giftDone(id) { await store.update(`gifts/${id}`, { status: 'done', doneAt: now(), codeImage: '' }); api.ping({ type: 'gift', id, stage: 'done' }); },
     removeGift: (id) => store.remove(`gifts/${id}`),
+    // Спасибо живёт у дарителя: people/{даритель}/thanks/{id подарка}. Создать можно один раз и только за полученный подарок.
+    watchThanks: (owner, cb) => store.watchCol(`${P(owner)}/thanks`, [], cb),
+    async sayThanks(me, gift) {
+      await store.set(`${P(gift.from)}/thanks/${gift.id}`, { from: me, to: gift.from, wishTitle: gift.wishTitle, createdAt: now() });
+      api.ping({ type: 'thanks', giver: gift.from, id: gift.id });
+    },
 
     // ---------- Превью ссылки ----------
     async preview(url) {

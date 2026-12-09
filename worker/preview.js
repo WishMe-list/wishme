@@ -26,7 +26,6 @@ async function verifyToken(token, projectId) {
   if (header.alg !== 'RS256') throw new Error('alg');
   if (payload.aud !== projectId || payload.iss !== `https://securetoken.google.com/${projectId}`) throw new Error('aud/iss');
   if (!payload.exp || payload.exp < now || !payload.sub) throw new Error('exp');
-  if (payload.email_verified !== true && payload.firebase?.sign_in_provider !== 'google.com') throw new Error('email not verified');
   const jwks = await (await fetch(JWKS_URL, { cf: { cacheTtl: 3600, cacheEverything: true } })).json();
   const jwk = jwks.keys.find((k) => k.kid === header.kid);
   if (!jwk) throw new Error('kid');

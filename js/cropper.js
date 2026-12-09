@@ -1,6 +1,7 @@
 // Редактор фото: двигаем пальцем/мышью, приближаем щипком, колёсиком или ползунком.
 // Возвращает canvas с готовым кадром (или null, если нажали «Отмена»).
 // Без сторонних библиотек.
+import { trapFocus } from './util.js';
 
 export function cropImage(src, { aspect = 1, round = false, outW = 800, start = 'fit', title = 'Фото' } = {}) {
   return new Promise((resolve) => {
@@ -13,8 +14,8 @@ export function cropImage(src, { aspect = 1, round = false, outW = 800, start = 
   function open(img, resolve) {
     const bg = document.createElement('div');
     bg.className = 'modal-bg';
-    bg.innerHTML = `<div class="modal card pad crop" role="dialog" aria-modal="true"><b class="crop-title"></b>
-      <div class="crop-view${round ? ' round' : ''}"><img alt="" draggable="false"></div>
+    bg.innerHTML = `<div class="modal card pad crop" role="dialog" aria-modal="true" aria-labelledby="crop_t"><b class="crop-title" id="crop_t"></b>
+      <div class="crop-view${round ? ' round' : ''}" tabindex="0" role="group" aria-label="Область фото. Стрелки двигают фото, плюс и минус меняют масштаб"><img alt="" draggable="false"></div>
       <div class="crop-zoom-row"><span aria-hidden="true">−</span><input type="range" min="0" max="1000" step="1" class="crop-zoom" aria-label="Масштаб"><span aria-hidden="true">+</span></div>
       <p class="muted small" style="margin:4px 0 0">Двигайте фото пальцем, приближайте щипком двумя пальцами или ползунком.</p>
       <div class="btns"><button type="button" class="btn sm alt" data-c="fit">Целиком</button><button type="button" class="btn sm alt" data-c="fill">Заполнить рамку</button></div>
@@ -78,7 +79,19 @@ export function cropImage(src, { aspect = 1, round = false, outW = 800, start = 
     view.addEventListener('wheel', (e) => { e.preventDefault(); setScale(s * Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
     zoom.addEventListener('input', () => setScale(fromSlider(Number(zoom.value))));
 
-    const close = (v) => { bg.remove(); resolve(v); };
+    // Клавиатура: стрелки двигают фото, «+» и «−» меняют масштаб (без мыши и пальца редактор иначе недоступен).
+    view.addEventListener('keydown', (e) => {
+      const step = e.shiftKey ? 30 : 10;
+      if (e.key === 'ArrowLeft') x -= step; else if (e.key === 'ArrowRight') x += step;
+      else if (e.key === 'ArrowUp') y -= step; else if (e.key === 'ArrowDown') y += step;
+      else if (e.key === '+' || e.key === '=') { setScale(s * 1.1); e.preventDefault(); return; }
+      else if (e.key === '-' || e.key === '_') { setScale(s / 1.1); e.preventDefault(); return; }
+      else return;
+      e.preventDefault(); apply();
+    });
+    const release = trapFocus(bg, () => close(null));
+    const close = (v) => { release(); bg.remove(); resolve(v); };
+    bg.querySelector('[data-c="ok"]').focus();
     bg.addEventListener('click', (e) => {
       const c = e.target.closest('[data-c]')?.dataset.c;
       if (c === 'fit') { s = fit; x = y = 0; apply(); }

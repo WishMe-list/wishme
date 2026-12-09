@@ -8,6 +8,7 @@
     "build": "node build.mjs",
     "serve": "node serve.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project demo-yawish \"node --test tests/rules.test.mjs\"",
+    "test:worker": "node tests/worker-crypto.test.mjs && node tests/worker-flow.test.mjs",
     "emulators": "firebase emulators:start --only auth,firestore --project demo-yawish"
   },
   "devDependencies": {

@@ -31,6 +31,32 @@ export function randomId(n = 24) {
 }
 
 export const COLORS = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#14b8a6', '#3b82f6', '#8b5cf6', '#ec4899'];
+export const COLOR_NAMES = ['красный', 'оранжевый', 'жёлтый', 'зелёный', 'бирюзовый', 'синий', 'фиолетовый', 'розовый'];
+
+// Окно поверх страницы (диалог): фокус остаётся внутри, Esc закрывает, по закрытии фокус возвращается
+// на прежний элемент, а остальная страница скрыта от скринридеров. Возвращает функцию «снять ловушку».
+export function trapFocus(layer, onEscape) {
+  const prev = document.activeElement;
+  const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select,textarea,[tabindex]:not([tabindex="-1"])';
+  const hidden = [...document.body.children].filter((el) => el !== layer && !el.hasAttribute('aria-hidden') && el.id !== 'toast');
+  hidden.forEach((el) => { el.setAttribute('aria-hidden', 'true'); el.inert = true; });
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onEscape?.(); return; }
+    if (e.key !== 'Tab') return;
+    const items = [...layer.querySelectorAll(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+    if (!items.length) { e.preventDefault(); return; }
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !layer.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && (document.activeElement === last || !layer.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+  };
+  document.addEventListener('keydown', onKey, true);
+  return () => {
+    document.removeEventListener('keydown', onKey, true);
+    hidden.forEach((el) => { el.removeAttribute('aria-hidden'); el.inert = false; });
+    if (prev && prev.isConnected) prev.focus({ preventScroll: true });
+  };
+}
+
 export const EMOJIS = ['🙂', '😎', '🦊', '🐱', '🐶', '🐼', '🦄', '🌸', '🍀', '⭐', '🚀', '🎸', '🧔', '👩', '🧑', '👧', '👦', '🧓'];
 export const colorFor = (seed) => COLORS[[...String(seed)].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
 
@@ -47,13 +73,26 @@ export function resizeImage(file, maxSide = 640, quality = 0.75) {
       const c = document.createElement('canvas');
       c.width = Math.max(1, Math.round(img.width * k));
       c.height = Math.max(1, Math.round(img.height * k));
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); // прозрачный фон PNG иначе станет чёрным
+      ctx.drawImage(img, 0, 0, c.width, c.height);
       if (!isStr) URL.revokeObjectURL(url);
       resolve(c.toDataURL('image/jpeg', quality));
     };
     img.onerror = () => { if (!isStr) URL.revokeObjectURL(url); reject(new Error('Не удалось открыть картинку')); };
     img.src = url;
   });
+}
+
+// Маленькое превью для списков (до ~30 КБ): сторона 360 px, качество снижаем, пока не влезет в лимит базы.
+export const THUMB_MAX = 38000;
+export async function makeThumb(img) {
+  let t = '';
+  for (const q of [0.7, 0.55, 0.4]) {
+    t = await resizeImage(img, 360, q);
+    if (t.length <= THUMB_MAX) return t;
+  }
+  return resizeImage(img, 240, 0.4);
 }
 
 export function ago(ts) {

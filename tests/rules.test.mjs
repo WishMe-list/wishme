@@ -1,4 +1,4 @@
-﻿// Тесты правил безопасности Firestore.
+// Тесты правил безопасности Firestore.
 // Запуск:  npm run test:rules   (нужен Java 21+ и установленные зависимости)
 import { test, before, after, beforeEach, describe } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -54,17 +54,17 @@ beforeEach(async () => {
 
 const wishPath = (owner, id = 'w1') => `people/${owner}/wishes/${id}`;
 
-describe('Вход и подтверждение почты', () => {
+describe('Вход (подтверждение почты не требуется)', () => {
   test('без входа нельзя ничего', async () => {
     await assertFails(getDoc(doc(anon(), `groups/${G}`)));
     await assertFails(getDoc(doc(anon(), `invites/${CODE}`)));
     await assertFails(getDoc(doc(anon(), wishPath(U.masha))));
   });
-  test('с неподтверждённой почтой нельзя ничего, даже участнику', async () => {
-    await assertFails(getDoc(doc(asUnverified(U.masha), `groups/${G}`)));
-    await assertFails(getDoc(doc(asUnverified(U.masha), wishPath(U.masha))));
-    await assertFails(getDoc(doc(asUnverified(U.out), `invites/${CODE}`)));
-    await assertFails(setDoc(doc(asUnverified(U.out), `groups/group_zzzzzzzzzzzzzzzzzzzzzz`),
+  test('неподтверждённая почта не мешает: участник работает, новичок может создать группу', async () => {
+    await assertSucceeds(getDoc(doc(asUnverified(U.masha), `groups/${G}`)));
+    await assertSucceeds(getDoc(doc(asUnverified(U.masha), wishPath(U.masha))));
+    await assertSucceeds(getDoc(doc(asUnverified(U.out), `invites/${CODE}`)));
+    await assertSucceeds(setDoc(doc(asUnverified(U.out), `groups/group_zzzzzzzzzzzzzzzzzzzzzz`),
       { name: 'X', adminUids: [U.out], createdAt: 1 }));
   });
 });
@@ -222,15 +222,36 @@ describe('Желания и обмен', () => {
     await assertSucceeds(updateDoc(doc(as(U.masha), lp), { status: 'active' }));
     await assertSucceeds(getDoc(doc(as(U.igor), wishPath(U.masha))));
   });
-  test('отклонённый запрос нельзя снять отправителю и отправить заново', async () => {
+  test('свежий отказ: отправитель не может ни снять запрос, ни отправить заново', async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), `links/${U.igor}_${U.masha}`),
-        { from: U.igor, to: U.masha, via: G, status: 'declined', createdAt: 1 });
+        { from: U.igor, to: U.masha, via: G, status: 'declined', declinedAt: Date.now(), createdAt: 1 });
     });
     const lp = `links/${U.igor}_${U.masha}`;
     await assertFails(deleteDoc(doc(as(U.igor), lp)));
     await assertFails(setDoc(doc(as(U.igor), lp), { from: U.igor, to: U.masha, via: G, status: 'pending', createdAt: 2 }));
     await assertFails(getDoc(doc(as(U.igor), wishPath(U.masha))));
+  });
+  test('отказ старше 30 дней (и старые записи без declinedAt): можно убрать и отправить снова', async () => {
+    const lp = `links/${U.igor}_${U.masha}`;
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), lp), { from: U.igor, to: U.masha, via: G, status: 'declined', declinedAt: Date.now() - 31 * 864e5, createdAt: 1 });
+    });
+    await assertSucceeds(deleteDoc(doc(as(U.igor), lp)));
+    await assertSucceeds(setDoc(doc(as(U.igor), lp), { from: U.igor, to: U.masha, via: G, status: 'pending', createdAt: Date.now() }));
+    // старая запись без declinedAt считается от createdAt
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), lp), { from: U.igor, to: U.masha, via: G, status: 'declined', createdAt: 1 });
+    });
+    await assertSucceeds(deleteDoc(doc(as(U.igor), lp)));
+  });
+  test('адресат отклоняет с отметкой времени; посторонние поля менять нельзя', async () => {
+    const lp = `links/${U.igor}_${U.masha}`;
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), lp), { from: U.igor, to: U.masha, via: G, status: 'pending', createdAt: 1 });
+    });
+    await assertFails(updateDoc(doc(as(U.masha), lp), { status: 'declined', via: 'x' }));
+    await assertSucceeds(updateDoc(doc(as(U.masha), lp), { status: 'declined', declinedAt: Date.now() }));
   });
   test('любая из сторон может разорвать обмен; доступ пропадает у обоих', async () => {
     await assertSucceeds(deleteDoc(doc(as(U.masha), `links/${U.misha}_${U.masha}`)));
@@ -273,6 +294,29 @@ describe('Желания и обмен', () => {
       { title: 'Огромное', image: 'x'.repeat(460000), status: 'active', createdAt: 1 }));
     await assertFails(setDoc(doc(as(U.masha), wishPath(U.masha, 'extra')),
       { title: 'Лишнее поле', hack: 1, status: 'active', createdAt: 1 }));
+  });
+});
+
+describe('Фото желаний: превью в желании, полное фото отдельно', () => {
+  const ip = (owner, id = 'w1') => `people/${owner}/images/${id}`;
+  test('владелец пишет превью и полное фото; лимиты размера соблюдаются', async () => {
+    const db = as(U.masha);
+    await assertSucceeds(setDoc(doc(db, ip(U.masha)), { data: 'data:image/jpeg;base64,' + 'A'.repeat(1000) }));
+    await assertSucceeds(setDoc(doc(db, wishPath(U.masha, 'w3')), { title: 'С превью', thumb: 'data:image/jpeg;base64,' + 'A'.repeat(30000), status: 'active', createdAt: 1 }));
+    await assertFails(setDoc(doc(db, wishPath(U.masha, 'w4')), { title: 'Тяжёлое превью', thumb: 'x'.repeat(41000), status: 'active', createdAt: 1 }));
+    await assertFails(setDoc(doc(db, ip(U.masha, 'w5')), { data: 'x'.repeat(460000) }));
+    await assertFails(setDoc(doc(db, ip(U.masha, 'w6')), { data: 'ok', extra: 1 }));
+    await assertFails(setDoc(doc(db, ip(U.masha, 'w7')), { data: '' }));
+  });
+  test('полное фото видят только владелец и те, у кого обмен; чужой не пишет', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), ip(U.masha)), { data: 'data:image/jpeg;base64,AAA' }); });
+    await assertSucceeds(getDoc(doc(as(U.masha), ip(U.masha))));
+    await assertSucceeds(getDoc(doc(as(U.misha), ip(U.masha))));     // обмен есть
+    await assertFails(getDoc(doc(as(U.igor), ip(U.masha))));         // обмена нет
+    await assertFails(getDoc(doc(as(U.out), ip(U.masha))));
+    await assertFails(setDoc(doc(as(U.misha), ip(U.masha)), { data: 'подмена' }));
+    await assertFails(deleteDoc(doc(as(U.misha), ip(U.masha))));
+    await assertSucceeds(deleteDoc(doc(as(U.masha), ip(U.masha))));
   });
 });
 
@@ -334,6 +378,41 @@ describe('Отметки о подарках: владелец ничего не
     await assertFails(updateDoc(doc(as(U.misha), cp(`w1__${U.misha}`)), { kind: 'lock', status: 'bought' }));
     await assertFails(updateDoc(doc(as(U.misha), cp(`w1__${U.misha}`)), { status: 'whatever' }));
   });
+  test('складчина: сумма и цена — числа; «передумал» — статус out с outAt', async () => {
+    const id = cp(`w1__${U.misha}`);
+    await assertSucceeds(setDoc(doc(as(U.misha), id), claim('pool')));
+    await assertSucceeds(updateDoc(doc(as(U.misha), id), { amount: 500 }));
+    await assertSucceeds(updateDoc(doc(as(U.misha), id), { target: 3000 }));
+    await assertFails(updateDoc(doc(as(U.misha), id), { amount: -5 }));
+    await assertFails(updateDoc(doc(as(U.misha), id), { amount: '500' }));
+    await assertFails(updateDoc(doc(as(U.misha), id), { target: 0 }));
+    await assertFails(updateDoc(doc(as(U.misha), id), { extra: 1 }));
+    await assertSucceeds(updateDoc(doc(as(U.misha), id), { status: 'out', outAt: 5 }));
+    await assertFails(updateDoc(doc(as(U.misha), id), { status: 'looking', outAt: 6 }));
+  });
+  test('складчина: чужую сумму менять нельзя, у замка сумм нет', async () => {
+    await assertSucceeds(setDoc(doc(as(U.misha), cp(`w1__${U.misha}`)), { ...claim('pool'), amount: 300 }));
+    await assertFails(updateDoc(doc(as(U.admin), cp(`w1__${U.misha}`)), { amount: 1 }));
+    await assertFails(setDoc(doc(as(U.misha), cp('w1__lock')), { ...lock(U.misha), amount: 100 }));
+  });
+});
+
+describe('День рождения', () => {
+  const ip = (u) => `people/${u}/info/main`;
+  test('своё — можно в формате ММ-ДД или пустое; чужое и мусор — нельзя', async () => {
+    await assertSucceeds(setDoc(doc(as(U.masha), ip(U.masha)), { birthday: '03-12' }));
+    await assertSucceeds(setDoc(doc(as(U.masha), ip(U.masha)), { birthday: '' }));
+    await assertFails(setDoc(doc(as(U.masha), ip(U.masha)), { birthday: '2000-03-12' }));
+    await assertFails(setDoc(doc(as(U.masha), ip(U.masha)), { birthday: '13-01' }));
+    await assertFails(setDoc(doc(as(U.masha), ip(U.masha)), { birthday: '03-12', extra: 1 }));
+    await assertFails(setDoc(doc(as(U.misha), ip(U.masha)), { birthday: '03-12' }));
+  });
+  test('видят тот, с кем обмен, и сам владелец; посторонние — нет', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), ip(U.masha)), { birthday: '03-12' }); });
+    await assertSucceeds(getDoc(doc(as(U.masha), ip(U.masha))));
+    await assertSucceeds(getDoc(doc(as(U.misha), ip(U.masha))));
+    await assertFails(getDoc(doc(as(U.igor), ip(U.masha))));
+  });
 });
 
 describe('Подарки на пункт выдачи', () => {
@@ -378,6 +457,77 @@ describe('Подарки на пункт выдачи', () => {
     await assertSucceeds(updateDoc(doc(as(U.masha), gp('g1')), { status: 'done', doneAt: 5 }));
     await assertFails(updateDoc(doc(as(U.masha), gp('g1')), { status: 'sent' }));
   });
+  test('при «получено» код получения затирается; подменить его нельзя', async () => {
+    await seed({ ...gift(), status: 'ready', codeImage: 'data:image/jpeg;base64,AAA', codeAt: 3 });
+    await assertFails(updateDoc(doc(as(U.masha), gp('g1')), { status: 'done', doneAt: 5, codeImage: 'data:image/jpeg;base64,ZZZ' }));
+    await assertSucceeds(updateDoc(doc(as(U.masha), gp('g1')), { status: 'done', doneAt: 5, codeImage: '' }));
+    const s = await getDoc(doc(as(U.misha), gp('g1')));
+    if (s.data().codeImage !== '') throw new Error('код должен быть пуст');
+  });
+});
+
+describe('Подарок не через пункт выдачи (другой сайт, лично)', () => {
+  const gp = (id) => `gifts/${id}`;
+  const gift = (shop) => ({ from: U.misha, to: U.masha, wishId: 'w1', wishTitle: 'Тёплые носки', shop, status: 'sent', createdAt: 1 });
+  const seed = async (shop) => env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), gp('g1')), gift(shop)); });
+  test('способы «other» и «hand» разрешены, чужие — нет', async () => {
+    await assertSucceeds(setDoc(doc(as(U.misha), gp('g1')), gift('other')));
+    await assertSucceeds(setDoc(doc(as(U.misha), gp('g2')), gift('hand')));
+    await assertFails(setDoc(doc(as(U.misha), gp('g3')), gift('ebay')));
+  });
+  test('получатель подтверждает получение сразу из «sent» только для other/hand', async () => {
+    await seed('hand');
+    await assertFails(updateDoc(doc(as(U.misha), gp('g1')), { status: 'done', doneAt: 2, codeImage: '' }));   // даритель не может
+    await assertSucceeds(updateDoc(doc(as(U.masha), gp('g1')), { status: 'done', doneAt: 2, codeImage: '' }));
+    await seed('ozon');
+    await assertFails(updateDoc(doc(as(U.masha), gp('g1')), { status: 'done', doneAt: 2, codeImage: '' }));   // Ozon/WB — только через «готов» и код
+  });
+});
+
+describe('Спасибо за подарок', () => {
+  const gp = (id) => `gifts/${id}`;
+  const tp = (giver, id) => `people/${giver}/thanks/${id}`;
+  const thanks = () => ({ from: U.masha, to: U.misha, wishTitle: 'Тёплые носки', createdAt: 9 });
+  const seed = async (status) => env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), gp('g1')), { from: U.misha, to: U.masha, wishId: 'w1', wishTitle: 'Тёплые носки', shop: 'ozon', status, createdAt: 1, doneAt: Date.now() });
+  });
+
+  test('сказать спасибо можно только за полученный подарок', async () => {
+    await seed('ready');
+    await assertFails(setDoc(doc(as(U.masha), tp(U.misha, 'g1')), thanks()));
+    await seed('done');
+    await assertSucceeds(setDoc(doc(as(U.masha), tp(U.misha, 'g1')), thanks()));
+  });
+  test('благодарит только получатель этого подарка, и только дарителя', async () => {
+    await seed('done');
+    await assertFails(setDoc(doc(as(U.misha), tp(U.misha, 'g1')), { ...thanks(), from: U.misha }));   // сам себе
+    await assertFails(setDoc(doc(as(U.igor), tp(U.misha, 'g1')), { ...thanks(), from: U.igor }));      // не получатель
+    await assertFails(setDoc(doc(as(U.masha), tp(U.igor, 'g1')), { ...thanks(), to: U.igor }));        // не даритель подарка
+    await assertFails(setDoc(doc(as(U.masha), tp(U.misha, 'g_nope')), thanks()));                      // подарка нет
+    await assertFails(setDoc(doc(as(U.masha), tp(U.misha, 'g1')), { ...thanks(), extra: 1 }));
+  });
+  test('одно спасибо на подарок: изменить и удалить нельзя', async () => {
+    await seed('done');
+    await assertSucceeds(setDoc(doc(as(U.masha), tp(U.misha, 'g1')), thanks()));
+    await assertFails(setDoc(doc(as(U.masha), tp(U.misha, 'g1')), { ...thanks(), wishTitle: 'Другое' }));
+    await assertFails(deleteDoc(doc(as(U.masha), tp(U.misha, 'g1'))));
+    await assertFails(deleteDoc(doc(as(U.misha), tp(U.misha, 'g1'))));
+  });
+  test('счётчик видят только те, кто видит даритель (обмен желаниями)', async () => {
+    await seed('done');
+    await assertSucceeds(setDoc(doc(as(U.masha), tp(U.misha, 'g1')), thanks()));
+    await assertSucceeds(getDocs(collection(as(U.misha), `people/${U.misha}/thanks`)));
+    await assertSucceeds(getDocs(collection(as(U.masha), `people/${U.misha}/thanks`)));
+    await assertFails(getDocs(collection(as(U.igor), `people/${U.misha}/thanks`)));
+  });
+  test('даритель не убирает карточку «получено» до спасибо (14 дней), получатель — может', async () => {
+    await seed('done');
+    await assertFails(deleteDoc(doc(as(U.misha), gp('g1'))));
+    await assertSucceeds(setDoc(doc(as(U.masha), tp(U.misha, 'g1')), thanks()));
+    await assertSucceeds(deleteDoc(doc(as(U.misha), gp('g1'))));
+    await seed('done');
+    await assertSucceeds(deleteDoc(doc(as(U.masha), gp('g1'))));
+  });
 });
 
 describe('Создание группы целиком (как делает приложение)', () => {
@@ -401,6 +551,42 @@ describe('Создание группы целиком (как делает пр
     await assertFails(getDoc(doc(as(U.masha), `groups/${G}/admin/invite`)));
     await assertFails(getDoc(doc(as(U.out), `groups/${G}/admin/invite`)));
     await assertFails(setDoc(doc(as(U.masha), `groups/${G}/admin/invite`), { code: 'x' }));
+  });
+});
+
+describe('Администраторы группы', () => {
+  const gp = `groups/${G}`;
+  test('админ назначает участника вторым админом (id в конец списка); чужого человека — нет', async () => {
+    await assertSucceeds(updateDoc(doc(as(U.admin), gp), { adminUids: [U.admin, U.masha] }));
+    await assertFails(updateDoc(doc(as(U.admin), gp), { adminUids: [U.admin, U.out] }));            // не участник
+    await assertFails(updateDoc(doc(as(U.admin), gp), { adminUids: [U.masha, U.admin] }));          // не в конец
+    await assertFails(updateDoc(doc(as(U.admin), gp), { adminUids: [U.admin, U.masha, U.misha] })); // двоих сразу
+  });
+  test('обычный участник себя админом не делает', async () => {
+    await assertFails(updateDoc(doc(as(U.masha), gp), { adminUids: [U.admin, U.masha] }));
+    await assertFails(updateDoc(doc(as(U.masha), gp), { adminUids: [U.masha] }));
+  });
+  test('админ может снять права только с себя и только если останется другой админ', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), gp), { name: 'Семья', adminUids: [U.admin, U.masha], createdAt: 1 }); });
+    await assertFails(updateDoc(doc(as(U.admin), gp), { adminUids: [U.admin] }));      // нельзя убрать другого
+    await assertSucceeds(updateDoc(doc(as(U.admin), gp), { adminUids: [U.masha] }));   // себя — можно
+    await assertFails(updateDoc(doc(as(U.masha), gp), { adminUids: [] }));             // последний остаться должен
+  });
+  test('вышедший админ дальше выходит из группы как обычный участник', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), gp), { name: 'Семья', adminUids: [U.admin, U.masha], createdAt: 1 }); });
+    await assertSucceeds(updateDoc(doc(as(U.admin), gp), { adminUids: [U.masha] }));
+    await assertSucceeds(deleteDoc(doc(as(U.admin), `groups/${G}/members/${U.admin}`)));
+    await assertFails(updateDoc(doc(as(U.admin), gp), { name: 'Захват' }));
+  });
+  test('админ не может удалить другого админа из участников (тот выходит сам)', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), gp), { name: 'Семья', adminUids: [U.admin, U.masha], createdAt: 1 }); });
+    await assertFails(deleteDoc(doc(as(U.admin), `groups/${G}/members/${U.masha}`)));
+    await assertSucceeds(deleteDoc(doc(as(U.admin), `groups/${G}/members/${U.igor}`)));
+    await assertSucceeds(deleteDoc(doc(as(U.masha), `groups/${G}/members/${U.masha}`)));
+  });
+  test('переименование по-прежнему работает, но вместе со списком админов — нет', async () => {
+    await assertSucceeds(updateDoc(doc(as(U.admin), gp), { name: 'Новое имя' }));
+    await assertFails(updateDoc(doc(as(U.admin), gp), { name: 'Имя', adminUids: [U.admin, U.masha] }));
   });
 });
 

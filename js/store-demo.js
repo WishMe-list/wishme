@@ -48,6 +48,10 @@ function seed() {
     }
     d[`users/${uid}`] = { groupIds: gids };
   }
+  // Дни рождения считаем от сегодняшней даты, чтобы в демо всегда были ближайшие напоминания.
+  const bd = (off) => { const t = new Date(Date.now() + off * 864e5); return String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
+  d['people/u_masha/info/main'] = { birthday: bd(5) };
+  d['people/u_misha/info/main'] = { birthday: bd(1) };
   d['people/u_masha/addresses/main'] = { ozon: 'Ozon, Москва, ул. Ленина 1', wb: 'WB, Москва, пр. Мира 10' };
   const w = (owner, id, title, note, emoji, bg, shop = 'ozon', price = '', ago = 0) => {
     d[`people/${owner}/wishes/${id}`] = {
@@ -84,6 +88,9 @@ function seed() {
   claim('u_masha', 'w_socks', 'u_anna', 'looking');
   lock('u_masha', 'w_mug', 'u_misha', 'bought');
   claim('u_anna', 'w_plaid', 'u_misha', 'looking');
+  // Складчина на «Мастера и Маргариту»: двое уже вложились (1 200 ₽ всего).
+  claim('u_masha', 'w_book', 'u_anna', 'pool'); d['people/u_masha/claims/w_book__u_anna'].amount = 400;
+  claim('u_masha', 'w_book', 'u_misha', 'pool'); d['people/u_masha/claims/w_book__u_misha'].amount = 300;
   return d;
 }
 function load() {
@@ -178,7 +185,7 @@ export function createDemoStore() {
 
 // ---- демо-«авторизация»: просто выбор пользователя ----
 export function createDemoAuth(onChangeCb) {
-  const mk = (u) => u && ({ uid: u.uid, email: u.email, emailVerified: true, displayName: u.name });
+  const mk = (u) => u && ({ uid: u.uid, email: u.email, displayName: u.name });
   const current = () => mk(DEMO_USERS.find((x) => x.uid === localStorage.getItem(USER_KEY)));
   return {
     current,
