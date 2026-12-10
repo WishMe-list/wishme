@@ -91,6 +91,8 @@ function seed() {
   // Складчина на «Мастера и Маргариту»: двое уже вложились (1 200 ₽ всего).
   claim('u_masha', 'w_book', 'u_anna', 'pool'); d['people/u_masha/claims/w_book__u_anna'].amount = 400;
   claim('u_masha', 'w_book', 'u_misha', 'pool'); d['people/u_masha/claims/w_book__u_misha'].amount = 300;
+  // «Свой подарок»: Анна готовит для Маши что-то своё (Маша этого не видит, остальные друзья видят только факт).
+  d['people/u_masha/claims/own__u_anna__demo1'] = { wishId: '', by: 'u_anna', kind: 'own', status: 'plan', title: 'Шарф, который свяжу сама', note: 'Пряжа бордовая, успеть до выходных', createdAt: t, updatedAt: t };
   return d;
 }
 function load() {

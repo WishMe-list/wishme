@@ -290,7 +290,7 @@ function sweepClaims(u) {
   const f = fresh[u];
   if (!f?.w || !f?.c || !visible(u) || !S.wishes[u] || !S.claims[u]) return;
   for (const c of S.claims[u]) {
-    if (c.by !== uid()) continue;
+    if (c.by !== uid() || c.kind === 'own') continue;   // «свой подарок» не привязан к желанию: убирает только сам даритель
     const w = S.wishes[u].find((x) => x.id === c.wishId);
     // «Передумал(а)» нужно только чтобы остальные узнали; через 30 дней убираем.
     const stale = !w || (w.status === 'received' && !(c.kind === 'lock' && c.status === 'bought'))
@@ -328,7 +328,7 @@ function route() {
   return { name: p[0] || 'feed', a: p[1], b: p[2], q: new URLSearchParams(query) };
 }
 // Экраны, где пользователь печатает: из-за обновления данных их не перерисовываем.
-const FORMS = new Set(['auth', 'nogroup', 'add', 'edit', 'settings']);
+const FORMS = new Set(['auth', 'nogroup', 'add', 'edit', 'own', 'settings']);
 function render(force = false) {
   if (queued && !force) return;
   queued = true;
@@ -360,7 +360,6 @@ function draw(force) {
   if (S.state === 'app' && r.name === 'add') initAddForm(r);
   if (S.state === 'app' && r.name === 'edit') ensureFormImage(r);
   if (S.state === 'app' && r.name === 'wish') { const w = (S.wishes[r.a] || []).find((x) => x.id === r.b); if (w) loadFullImage(r.a, w); }
-  document.documentElement.classList.toggle('snap', S.state === 'app' && r.name === 'feed');   // лента листается с «прилипанием» постов
   if (S.state === 'app' && r.name === 'feed') watchFeedImages(); else feedIO?.disconnect();
   if ($('s_theme')) $('s_theme').value = window.getThemePref();
   if (S.state === 'app') checkEvents();
@@ -737,7 +736,7 @@ function badgeCount() {
 
 function viewApp(r) {
   const tabs = [['feed', 'Лента'], ['people', 'Люди'], ['mine', 'Желания'], ['alerts', 'События'], ['settings', 'Профиль']];
-  const activeTab = { person: 'people', wish: 'feed', add: 'mine', edit: 'mine', admin: 'settings', groups: 'settings' }[r.name] || r.name;
+  const activeTab = { person: 'people', own: 'people', wish: 'feed', add: 'mine', edit: 'mine', admin: 'settings', groups: 'settings' }[r.name] || r.name;
   let body, title = NAME, back = false;
   switch (r.name) {
     case 'people': body = viewPeople(); title = 'Люди'; break;
@@ -746,6 +745,7 @@ function viewApp(r) {
     case 'wish': ({ body, title } = viewWish(r.a, r.b)); back = true; break;
     case 'add': body = viewForm(null); title = 'Новое желание'; back = true; break;
     case 'edit': body = viewForm(r.a); title = 'Изменить'; back = true; break;
+    case 'own': body = viewOwnForm(r.a, r.b); title = 'Свой подарок'; back = true; break;
     case 'alerts': body = viewAlerts(); title = 'События'; break;
     case 'settings': ({ body, title, back } = viewSettings(r.a)); break;
     case 'admin': body = viewAdmin(r.a); title = 'Администратор'; back = true; break;
@@ -863,6 +863,46 @@ function viewPeople() {
   }).join('');
 }
 
+// ---- «Свой подарок»: подарок, которого нет в списке желаний (испечь, сделать самому, билеты, сюрприз…).
+// План (название, фото, заметка) — отметка kind:'own' в claims. Получатель её не читает; другие друзья видят только
+// «кто-то готовит свой подарок». Когда даритель выбирает способ вручения, план становится обычным подарком.
+const ownPlans = (u) => (S.claims[u] || []).filter((c) => c.kind === 'own');
+const ownPic = (img) => (imgSrc(img) ? `<img class="ownimg" src="${esc(imgSrc(img))}" alt="">` : '');
+function ownBlock(u) {
+  const all = ownPlans(u);
+  const mine = all.filter((c) => c.by === uid());
+  const others = [...new Set(all.filter((c) => c.by !== uid()).map((c) => c.by))].map((x) => esc(nameOf(x)));
+  const way = (c, shop, label, cls = '') => `<button class="btn sm ${cls}" data-act="ownGive" data-o="${esc(u)}" data-id="${esc(c.id)}" data-shop="${shop}">${label}</button>`;
+  const plans = mine.map((c) => `<div class="card pad ownplan">${ownPic(c.image)}<b>🎁 ${esc(c.title)}</b>
+    ${c.note ? `<p class="muted small" style="white-space:pre-wrap">${esc(c.note)}</p>` : ''}
+    <div class="muted small">${esc(nameOf(u))} пока ничего не видит.</div>
+    ${pickupAddrs(u)}
+    <span class="lbl">Готовы подарить? Выберите способ:</span>
+    <div class="btns two">${way(c, 'ozon', 'Ozon')}${way(c, 'wb', 'Wildberries')}${way(c, 'other', 'Другой сайт', 'alt')}${way(c, 'hand', 'Лично в руки', 'alt')}</div>
+    <div class="btns"><a class="btn sm alt" href="#/own/${esc(u)}/${esc(c.id)}">Изменить</a><button class="btn sm alt" data-act="ownRemove" data-o="${esc(u)}" data-id="${esc(c.id)}">Удалить</button></div></div>`).join('');
+  const sent = S.giftsFrom.filter((g) => g.custom && g.to === u && g.status !== 'done').map((g) => `<div class="card pad ownplan">${ownPic(g.image)}<b>🎁 ${esc(g.wishTitle)}</b>
+    <div class="chips"><span class="chip ${g.status === 'sent' ? 'warn' : 'ok'}">${esc(giftStatusText(g))}</span></div><div class="muted small">Способ: ${esc(giftWay(g.shop).name)}</div>
+    <div class="btns"><a class="btn sm alt" href="#/alerts">Открыть в «Событиях»</a></div></div>`).join('');
+  const info = others.length ? `<div class="note">👀 ${others.join(', ')} ${others.length > 1 ? 'готовят' : 'готовит'} свой подарок — чтобы не получилось два одинаковых.</div>` : '';
+  return `<a class="btn block" href="#/own/${esc(u)}" style="margin-bottom:12px">🎁 Подарить своё</a>${plans}${sent}${info}`;
+}
+function viewOwnForm(u, cid) {
+  if (!u || !visible(u)) return emptyBox('🔒', 'Недоступно', 'Подарок можно приготовить только тому, с кем у вас обмен.');
+  const old = cid ? ownPlans(u).find((c) => c.id === cid && c.by === uid()) : null;
+  if (cid && !old) return emptyBox('🎈', 'Подарок не найден', 'Возможно, вы уже вручили его или удалили.');
+  const formId = `own:${u}:${cid || ''}`;
+  if (S.form?.id !== formId) S.form = { id: formId, image: old?.image || '' };
+  return `<form data-form="own" data-o="${esc(u)}" data-id="${esc(old?.id || '')}"><div class="card pad">
+    <p class="muted small">Получатель: ${esc(nameOf(u))}. Пока вы не выберете способ вручения, это ваш личный план: получатель его не видит, а другие друзья видят только, что вы готовите свой подарок.</p>
+    <label for="o_title">Что подарите?</label><input id="o_title" type="text" maxlength="120" required placeholder="например, торт «Прага» или вечер в кино" value="${esc(old?.title || '')}">
+    <span class="lbl" id="l_photo">Фото (необязательно)</span><div id="f_photo" role="group" aria-labelledby="l_photo">${photoPreview(S.form.image)}</div>
+    <input id="f_file" type="file" accept="image/*" hidden>
+    <div class="btns"><button type="button" class="btn sm alt" data-act="pickPhoto">📷 Выбрать фото</button><button type="button" class="btn sm alt" data-act="editPhoto">✂️ Настроить фото</button><button type="button" class="btn sm alt" data-act="clearPhoto">Убрать</button></div>
+    <label for="o_note">Заметка для себя (необязательно)</label><textarea id="o_note" maxlength="600" placeholder="что купить, когда успеть, где заказать…">${esc(old?.note || '')}</textarea>
+    <div class="err" id="err" role="alert"></div>
+    </div><div class="savebar"><button class="btn block" type="submit">Сохранить</button></div></form>`;
+}
+
 function viewPerson(u) {
   const m = S.dir[u] || { name: 'Кто-то' };
   if (!visible(u)) return { title: 'Недоступно', body: emptyBox('🔒', 'Желания скрыты', 'Предложите обмен во вкладке «Люди».') };
@@ -870,7 +910,7 @@ function viewPerson(u) {
   const gifts = S.giftsTo.filter((g) => g.from === u && g.status !== 'done').map(giftToCard).join('');
   const active = ws.filter((w) => w.status !== 'received');
   const done = ws.filter((w) => w.status === 'received');
-  const body = `<div class="card pad row">${avatar(m, true)}<div><h2>${esc(m.name)}</h2><div class="muted small">${active.length} ${plural(active.length, ['желание', 'желания', 'желаний'])}${done.length ? ` · исполнено ${done.length}` : ''}</div><div class="chips" style="margin-top:6px">${heart(u)}${S.info[u]?.birthday ? `<span class="chip">🎂 ${esc(bdText(S.info[u].birthday))}</span>` : ''}</div></div></div>` + gifts +
+  const body = `<div class="card pad row">${avatar(m, true)}<div><h2>${esc(m.name)}</h2><div class="muted small">${active.length} ${plural(active.length, ['желание', 'желания', 'желаний'])}${done.length ? ` · исполнено ${done.length}` : ''}</div><div class="chips" style="margin-top:6px">${heart(u)}${S.info[u]?.birthday ? `<span class="chip">🎂 ${esc(bdText(S.info[u].birthday))}</span>` : ''}</div></div></div>` + ownBlock(u) + gifts +
     (ws.length ? `<div class="grid">${active.concat(done).map((w) => wishCard(u, w, false)).join('')}</div>` : emptyBox('🎈', 'Пока ничего не добавлено', 'Загляните позже.'));
   return { title: m.name, body };
 }
@@ -936,18 +976,23 @@ const GIFT_WAYS = {
   hand: { name: 'Лично в руки', phrase: 'лично в руки', pickup: false }
 };
 const giftWay = (s) => GIFT_WAYS[s] || GIFT_WAYS.other;
+function pickupAddrs(owner) {
+  const a = S.addr[owner] || {};
+  const addr = (label, v) => v ? `<div class="addr"><span>${label}: ${esc(v)}</span><button class="btn sm alt" data-act="copy" data-t="${esc(v)}">Копировать</button></div>` : '';
+  return addr('Ozon', a.ozon) + addr('Wildberries', a.wb);
+}
+const giftStatusText = (g) => ({ sent: giftWay(g.shop).pickup ? 'Ждём, пока получатель нажмёт «Готов получить»' : 'Ждём, пока получатель подтвердит, что подарок у него',
+  ready: g.codeImage ? 'Код отправлен ✓' : 'Получатель готов: приложите код во вкладке «События»', done: 'Подарок получен 🎉' }[g.status]);
 function giftBlock(owner, w, lock) {
   const a = S.addr[owner] || {};
   const g = S.giftsFrom.find((x) => x.wishId === w.id && x.to === owner);
-  const addr = (label, v) => v ? `<div class="addr"><span>${label}: ${esc(v)}</span><button class="btn sm alt" data-act="copy" data-t="${esc(v)}">Копировать</button></div>` : '';
-  let h = `<div class="note"><b>Как подарить</b><br>Через Ozon или Wildberries — на пункт выдачи получателя:${addr('Ozon', a.ozon)}${addr('Wildberries', a.wb)}
+  let h = `<div class="note"><b>Как подарить</b><br>Через Ozon или Wildberries — на пункт выдачи получателя:${pickupAddrs(owner)}
     ${!a.ozon && !a.wb ? '<div class="muted small">Адреса пока не указаны.</div>' : ''}
     <div class="muted small" style="margin-top:6px">Если покупаете на другом сайте или дарите лично — адрес и время лучше обсудить с получателем.</div></div>`;
   const d = `data-act="giftCreate" data-o="${esc(owner)}" data-w="${esc(w.id)}"`;
   if (g) {
     const way = giftWay(g.shop);
-    const txt = { sent: way.pickup ? 'Ждём, пока получатель нажмёт «Готов получить»' : 'Ждём, пока получатель подтвердит, что подарок у него',
-      ready: g.codeImage ? 'Код отправлен ✓' : 'Получатель готов: приложите код во вкладке «События»', done: 'Подарок получен 🎉' }[g.status];
+    const txt = giftStatusText(g);
     h += `<div class="chip ${g.status === 'sent' ? 'warn' : 'ok'}">${txt}</div><div class="muted small" style="margin-top:6px">Способ: ${esc(way.name)}</div>`;
   } else if (lock.status === 'bought') {
     h += `<span class="lbl">Готовы подарить? Выберите способ:</span><div class="btns two"><button class="btn sm" ${d} data-shop="ozon">Ozon</button><button class="btn sm" ${d} data-shop="wb">Wildberries</button>
@@ -1025,7 +1070,7 @@ function viewAlerts() {
     }
     const title = e.n === 0 ? 'Сегодня день рождения!' : e.n === 1 ? 'Завтра день рождения' : `Через ${e.n} ${plural(e.n, ['день', 'дня', 'дней'])} день рождения`;
     out.push({ cat: 'holidays', html: evRow({ ic: '🎂', title, sub: `${esc(nameOf(e.u))} · ${esc(bdText(e.bd))}`, cls: e.n === 0 ? 'gift glow' : e.n === 1 ? 'hot' : '',
-      body: `<div class="btns"><a class="btn sm" href="#/person/${esc(e.u)}">Посмотреть желания</a></div>` }) });
+      body: `<div class="btns"><a class="btn sm" href="#/person/${esc(e.u)}">Посмотреть желания</a><a class="btn sm alt" href="#/own/${esc(e.u)}">🎁 Свой подарок</a></div>` }) });
   }
   // Кто-то передумал скидываться на подарок, на который вы уже назвали сумму.
   for (const e of poolOutEvents()) {
@@ -1040,6 +1085,13 @@ function viewAlerts() {
   for (const q of allRequests()) {
     out.push({ cat: 'groups', html: evRow({ ic: '👥', title: 'Заявка в группу', sub: `${esc(q.name)} → «${esc(gnameOf(q.gid))}»`, time: ago(q.createdAt),
       body: `<div class="btns"><button class="btn sm ok" data-act="approve" data-g="${esc(q.gid)}" data-u="${esc(q.id)}">Принять</button><button class="btn sm alt" data-act="deny" data-g="${esc(q.gid)}" data-u="${esc(q.id)}">Отклонить</button></div>` }) });
+  }
+  // Мои планы «свой подарок»: напоминание, пока подарок не вручён.
+  for (const u of Object.keys(S.claims)) {
+    for (const c of ownPlans(u).filter((x) => x.by === uid())) {
+      out.push({ cat: 'gifts', html: evRow({ ic: '🛠', title: `Свой подарок · ${esc(nameOf(u))}`, sub: `«${esc(c.title)}» · получатель пока не знает`, time: ago(c.createdAt),
+        body: `<div class="btns"><a class="btn sm" href="#/person/${esc(u)}">Выбрать способ вручения</a></div>` }) });
+    }
   }
   for (const g of S.giftsFrom) {
     const to = esc(nameOf(g.to)), wt = `«${esc(g.wishTitle)}»`, tm = ago(g.createdAt);
@@ -1068,17 +1120,18 @@ function viewAlerts() {
 // Карточка подарка, который прислали МНЕ (в уведомлениях и на странице дарителя).
 function giftToCard(g) {
   const from = esc(nameOf(g.from)), wt = `«${esc(g.wishTitle)}»`, time = ago(g.createdAt), shop = esc(shopLabel(g.shop));
+  const pic = g.custom ? ownPic(g.image) : '';
   // Подарок не через пункт выдачи (другой сайт или лично): кода получения нет, получатель просто подтверждает.
   if (g.status === 'sent' && !giftWay(g.shop).pickup) return evRow({ ic: '🎁', title: 'Тебе приготовили подарок! 🎁', sub: `${from} · ${wt} · ${esc(giftWay(g.shop).phrase)}`, time, cls: 'gift glow',
-    body: `<div class="hint2">Когда подарок окажется у вас — подтвердите, и ${from} увидит, что всё получилось.</div><div class="btns"><button class="btn ok" data-act="giftDone" data-id="${esc(g.id)}">Получил(а) подарок</button></div>` });
+    body: `${pic}<div class="hint2">Когда подарок окажется у вас — подтвердите, и ${from} увидит, что всё получилось.</div><div class="btns"><button class="btn ok" data-act="giftDone" data-id="${esc(g.id)}">Получил(а) подарок</button></div>` });
   if (g.status === 'sent') return evRow({ ic: '🎁', title: 'Тебе приготовили подарок! 🎁', sub: `${from} · ${wt} на ${shop}`, time, cls: 'gift glow',
-    body: `<div class="hint2">Когда сможете забрать — нажмите, и ${from} пришлёт код.</div><div class="btns"><button class="btn ok" data-act="giftReady" data-id="${esc(g.id)}">Готов получить</button></div>` });
-  if (g.status === 'ready' && !g.codeImage) return evRow({ ic: '⏳', title: 'Ждём код получения', sub: `${wt} от ${from}`, time, cls: 'gift' });
+    body: `${pic}<div class="hint2">Когда сможете забрать — нажмите, и ${from} пришлёт код.</div><div class="btns"><button class="btn ok" data-act="giftReady" data-id="${esc(g.id)}">Готов получить</button></div>` });
+  if (g.status === 'ready' && !g.codeImage) return evRow({ ic: '⏳', title: 'Ждём код получения', sub: `${wt} от ${from}`, time, cls: 'gift', body: pic });
   if (g.status === 'ready') return evRow({ ic: '🎁', title: 'Подарок готов к получению', sub: `${wt} от ${from}. Покажите код в пункте ${shop}`, time, cls: 'gift glow',
-    body: `${imgSrc(g.codeImage) ? `<img class="codeimg" src="${esc(imgSrc(g.codeImage))}" alt="Код получения">` : ''}<div class="btns"><button class="btn ok" data-act="giftDone" data-id="${esc(g.id)}">Получил(а), спасибо!</button></div>` });
+    body: `${pic}${imgSrc(g.codeImage) ? `<img class="codeimg" src="${esc(imgSrc(g.codeImage))}" alt="Код получения">` : ''}<div class="btns"><button class="btn ok" data-act="giftDone" data-id="${esc(g.id)}">Получил(а), спасибо!</button></div>` });
   // Получено: спасибо можно сказать только теперь (и один раз на подарок).
   if (g.status === 'done' && !isThanked(g) && !isHidden(g.id)) return evRow({ ic: '🎉', title: 'Подарок получен!', sub: `${wt} от ${from}. Скажите спасибо ❤️`, time: ago(g.doneAt || g.createdAt), cls: 'gift glow',
-    body: `<div class="btns"><button class="btn" data-act="sayThanks" data-id="${esc(g.id)}">❤️ Сказать спасибо</button><button class="btn sm alt" data-act="hideGift" data-id="${esc(g.id)}">Не сейчас</button></div>` });
+    body: `${pic}<div class="btns"><button class="btn" data-act="sayThanks" data-id="${esc(g.id)}">❤️ Сказать спасибо</button><button class="btn sm alt" data-act="hideGift" data-id="${esc(g.id)}">Не сейчас</button></div>` });
   return '';
 }
 
@@ -1347,6 +1400,20 @@ const acts = {
     if (!(await ask(q))) return;
     return run(() => api.createGift(uid(), o, wish, shop), 'Уведомление отправлено');
   },
+  async ownGive(el) {
+    const { o, id, shop } = el.dataset; const plan = ownPlans(o).find((c) => c.id === id && c.by === uid());
+    if (!plan) return false;
+    const way = giftWay(shop);
+    const q = way.pickup ? `Отправить ${nameOf(o)} уведомление, что подарок ждёт на ${way.name}?`
+      : shop === 'hand' ? `Сообщить ${nameOf(o)}, что вы вручите подарок лично?` : `Сообщить ${nameOf(o)}, что подарок заказан на другом сайте?`;
+    if (!(await ask(q))) return false;
+    return run(() => api.giveOwn(uid(), o, plan, shop), 'Уведомление отправлено');
+  },
+  async ownRemove(el) {
+    const { o, id } = el.dataset;
+    if (!(await ask('Удалить этот план подарка?', 'Удалить'))) return false;
+    return run(() => api.removeOwn(o, id), 'План удалён');
+  },
   async giftReady(el) { return run(() => api.giftReady(el.dataset.id), 'Дарителю отправлено: вы готовы получить'); },
   async giftDone(el) { return run(() => api.giftDone(el.dataset.id), 'Приятного пользования! 🎉'); },
   async giftRemove(el) { await run(() => api.removeGift(el.dataset.id)); },
@@ -1506,7 +1573,7 @@ document.addEventListener('click', (e) => {
 });
 
 // Небольшой «салют» после важных действий: несколько значков разлетаются от кнопки.
-const CELEBRATE = { sendLink: '✨', acceptLink: '🤝', giftCreate: '🎁', giftReady: '📦', giftDone: '🎉', sayThanks: '❤️', lock: '✨' };
+const CELEBRATE = { sendLink: '✨', acceptLink: '🤝', giftCreate: '🎁', ownGive: '🎁', giftReady: '📦', giftDone: '🎉', sayThanks: '❤️', lock: '✨' };
 function celebrate(el, rect, emoji) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   if (el.isConnected) { el.classList.remove('done-pop'); void el.offsetWidth; el.classList.add('done-pop'); }
@@ -1577,6 +1644,12 @@ document.addEventListener('submit', async (e) => {
         status: old?.status || 'active'
       });
       S.form = null; toast('Сохранено'); location.hash = '#/mine';
+    }
+    else if (kind === 'own') {
+      const o = form.dataset.o, cid = form.dataset.id || null;
+      await api.saveOwn(o, uid(), cid, { title: val('o_title'), note: val('o_note'), image: S.form?.image || '' });
+      S.form = null;
+      toast(`Сохранено. ${nameOf(o)} пока ничего не видит`); location.hash = `#/person/${o}`;
     }
   } catch (err) { S.error = errText(err); const el = $('err'); if (el) el.textContent = S.error; toast(S.error); }
 });

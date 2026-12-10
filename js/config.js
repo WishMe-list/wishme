@@ -8,7 +8,7 @@
 
 export const CONFIG = {
   appName: 'WishMe',
-  version: '1.11',
+  version: '1.12',
 
   firebase: {
     apiKey: 'AIzaSyCpgDOwZmFeZD1qAb27-KddUI_ozUZu3Lc',
@@ -33,7 +33,10 @@ export const CONFIG = {
   //   url      — адрес Worker'а, например https://wishme-push.ВАШ-АККАУНТ.workers.dev
   //   vapidKey — открытый ключ VAPID (VAPID_PUBLIC из node worker/gen-vapid.mjs)
   // Пусто = push выключены, остаются уведомления внутри открытого приложения.
-  push: { url: '', vapidKey: '' },
+  push: {
+    url: 'https://wishme-push.leonghost777111.workers.dev',
+    vapidKey: 'BEH-q_zjqYpuqqhGllEpNHAMXRa7FhTWxCp3Gc05ioelh8MV78g0R7NpNn3PhgPwDYvTKUmm0E1viuijW67Ftr0',
+  },
 
   // Адрес функции для превью ссылок (Cloudflare Worker), см. docs/SETUP.md.
   // Пусто = превью отключены, фото и название вводятся вручную.

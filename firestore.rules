@@ -162,7 +162,20 @@ service cloud.firestore {
       }
     }
 
+    // Свой подарок (не из списка желаний): личный план дарителя. Получатель claims не читает.
+    function validOwnPlan(cid, d) {
+      return d.keys().hasOnly(['wishId', 'by', 'kind', 'status', 'title', 'note', 'image', 'createdAt', 'updatedAt'])
+        && d.by == me() && d.kind == 'own' && d.status == 'plan' && d.wishId == ''
+        && cid.matches('own__' + me() + '__.+')
+        && strMin(d.title, 1, 120) && str(d.note, 600)
+        && ( !('image' in d) || str(d.image, 450000) );
+    }
+
     function validClaim(cid, d) {
+      return validOwnPlan(cid, d) || validWishClaim(cid, d);
+    }
+
+    function validWishClaim(cid, d) {
       return d.keys().hasOnly(['wishId', 'by', 'kind', 'status', 'createdAt', 'amount', 'target', 'outAt'])
         && d.by == me()
         && str(d.wishId, 64)
@@ -220,13 +233,16 @@ service cloud.firestore {
       allow read: if authed() && (me() == resource.data.from || me() == resource.data.to);
 
       allow create: if authed()
-        && request.resource.data.keys().hasOnly(['from', 'to', 'wishId', 'wishTitle', 'shop', 'status', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['from', 'to', 'wishId', 'wishTitle', 'shop', 'status', 'createdAt', 'custom', 'image'])
         && request.resource.data.from == me()
         && request.resource.data.to != me()
         && request.resource.data.status == 'sent'
         && request.resource.data.shop in ['ozon', 'wb', 'other', 'hand']
         && strMin(request.resource.data.wishTitle, 1, 120)
         && str(request.resource.data.wishId, 64)
+        // Свой подарок: custom + пустой wishId, фото необязательно.
+        && ( !('custom' in request.resource.data) || (request.resource.data.custom == true && request.resource.data.wishId == '') )
+        && ( !('image' in request.resource.data) || ('custom' in request.resource.data && str(request.resource.data.image, 450000)) )
         && canSee(request.resource.data.to);
 
       // Получатель: «Готов получить» (sent -> ready), затем «Получено» (ready -> done).

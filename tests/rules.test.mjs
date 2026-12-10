@@ -612,3 +612,25 @@ describe('Всё остальное закрыто', () => {
 });
 
 
+
+describe('Свой подарок (не из списка желаний)', () => {
+  const cp = (id) => `people/${U.masha}/claims/${id}`;
+  const gp = (id) => `gifts/${id}`;
+  const plan = (by) => ({ wishId: '', by, kind: 'own', status: 'plan', title: 'Тирамису', note: '', createdAt: 1, updatedAt: 1 });
+  const gift = (extra = {}) => ({ from: U.misha, to: U.masha, wishId: '', custom: true, wishTitle: 'Тирамису', shop: 'ozon', status: 'sent', createdAt: 1, ...extra });
+  test('план создаёт даритель под своим id; получатель его не читает и не пишет', async () => {
+    const id = `own__${U.misha}__abc`;
+    await assertSucceeds(setDoc(doc(as(U.misha), cp(id)), plan(U.misha)));
+    await assertSucceeds(setDoc(doc(as(U.misha), cp(id)), { ...plan(U.misha), image: 'data:image/jpeg;base64,AA' }));
+    await assertFails(getDoc(doc(as(U.masha), cp(id))));
+    await assertFails(setDoc(doc(as(U.misha), cp(`own__${U.anna}__abc`)), plan(U.misha)));
+    await assertFails(setDoc(doc(as(U.misha), cp(`own__${U.misha}__def`)), { ...plan(U.misha), title: '' }));
+    await assertFails(setDoc(doc(as(U.misha), cp(`own__${U.misha}__ghi`)), { ...plan(U.misha), amount: 5 }));
+  });
+  test('подарок custom: пустой wishId и фото; обычному подарку фото нельзя', async () => {
+    await assertSucceeds(setDoc(doc(as(U.misha), gp('g1')), gift({ image: 'data:image/jpeg;base64,AA' })));
+    await assertFails(setDoc(doc(as(U.misha), gp('g2')), gift({ wishId: 'w1' })));
+    const { custom, ...usual } = gift({ wishId: 'w1', image: 'data:image/jpeg;base64,AA' });
+    await assertFails(setDoc(doc(as(U.misha), gp('g3')), usual));
+  });
+});

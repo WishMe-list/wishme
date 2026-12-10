@@ -199,6 +199,24 @@ export function createApi(store, auth, cfg) {
     // Получено: код получения больше не нужен — затираем его, чтобы он не хранился в базе.
     async giftDone(id) { await store.update(`gifts/${id}`, { status: 'done', doneAt: now(), codeImage: '' }); api.ping({ type: 'gift', id, stage: 'done' }); },
     removeGift: (id) => store.remove(`gifts/${id}`),
+
+    // ---------- «Свой подарок» (не из списка желаний) ----------
+    // Пока даритель не нажмёт «Вручил(а)», это только его заметка-план: отметка kind:'own' в claims (получатель её не читает).
+    // Остальные друзья видят лишь факт «готовит свой подарок». id отметки: own__{даритель}__{случайный}.
+    async saveOwn(owner, me, cid, { title, note, image }) {
+      const id = cid || `own__${me}__${randomId(8)}`;
+      const old = cid ? await store.get(`${P(owner)}/claims/${id}`) : null;
+      await store.set(`${P(owner)}/claims/${id}`, { wishId: '', by: me, kind: 'own', status: 'plan', title, note, ...(image ? { image } : {}), createdAt: old?.createdAt || now(), updatedAt: now() });
+      return id;
+    },
+    removeOwn: (owner, cid) => store.remove(`${P(owner)}/claims/${cid}`),
+    // Выбран способ вручения: план превращается в обычную карточку подарка (дальше тот же путь, что у желаний).
+    async giveOwn(me, owner, plan, shop) {
+      const id = `g${randomId(14)}`;
+      await store.set(`gifts/${id}`, { from: me, to: owner, wishId: '', custom: true, wishTitle: plan.title, shop, status: 'sent', createdAt: now(), ...(plan.image ? { image: plan.image } : {}) });
+      await store.remove(`${P(owner)}/claims/${plan.id}`);
+      api.ping({ type: 'gift', id, stage: 'created' });
+    },
     // Спасибо живёт у дарителя: people/{даритель}/thanks/{id подарка}. Создать можно один раз и только за полученный подарок.
     watchThanks: (owner, cb) => store.watchCol(`${P(owner)}/thanks`, [], cb),
     async sayThanks(me, gift) {
