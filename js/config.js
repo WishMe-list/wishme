@@ -8,7 +8,7 @@
 
 export const CONFIG = {
   appName: 'WishMe',
-  version: '1.13',
+  version: '1.14',
 
   firebase: {
     apiKey: 'AIzaSyCpgDOwZmFeZD1qAb27-KddUI_ozUZu3Lc',
@@ -29,12 +29,13 @@ export const CONFIG = {
   }
   */,
 
-  // Push-уведомления (когда приложение закрыто). Рассылает Cloudflare Worker (worker/push.js), инструкция в docs/PUSH.md.
-  //   url      — адрес Worker'а, например https://wishme-push.ВАШ-АККАУНТ.workers.dev
+  // Push-уведомления (когда приложение закрыто). Рассылает сервер на Vercel (push-server/ + worker/push.js), инструкция в docs/PUSH.md.
+  // Cloudflare (*.workers.dev) не открывается в части сетей, поэтому сервер переехал.
+  //   url      — адрес сервера вместе с /api
   //   vapidKey — открытый ключ VAPID (VAPID_PUBLIC из node worker/gen-vapid.mjs)
   // Пусто = push выключены, остаются уведомления внутри открытого приложения.
   push: {
-    url: 'https://wishme-push.leonghost777111.workers.dev',
+    url: 'https://wishme-push.vercel.app/api',
     vapidKey: 'BEH-q_zjqYpuqqhGllEpNHAMXRa7FhTWxCp3Gc05ioelh8MV78g0R7NpNn3PhgPwDYvTKUmm0E1viuijW67Ftr0',
   },
 
