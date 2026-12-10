@@ -49,12 +49,8 @@ const errText = (e) => ({
 
 // ---------------------------------------------------------------- загрузка
 // Заставка с анимацией (index.html): держим, пока анимация не проиграет один раз, даже если данные пришли быстрее.
-const splashPlayed = new Promise((res) => {
-  const img = document.querySelector('#splash img');
-  if (!img || img.complete) return res();
-  img.addEventListener('load', res, { once: true }); img.addEventListener('error', res, { once: true });
-  setTimeout(res, 2500);
-}).then(() => new Promise((res) => setTimeout(res, 1600)));
+// Даём заставке доиграть: крышка открывается и закрывается примерно за 2 секунды.
+const splashPlayed = new Promise((res) => setTimeout(res, matchMedia('(prefers-reduced-motion: reduce)').matches ? 600 : 2300));
 let splashGone = false;
 function hideSplash(now = false) {
   if (splashGone) return;

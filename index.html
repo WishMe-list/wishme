@@ -19,7 +19,31 @@
 <body>
   <div id="app"><p class="boot">Загрузка…</p></div>
   <div id="splash">
-    <picture><source media="(prefers-reduced-motion: reduce)" srcset="icons/logo.webp"><img src="icons/splash.gif" width="512" height="341" alt="WishMe"></picture>
+    <svg class="s-art" viewBox="0 0 420 330" role="img" aria-label="WishMe">
+      <defs><radialGradient id="sGlow"><stop offset="0" stop-color="#ffd35a" stop-opacity=".85"/><stop offset=".55" stop-color="#ffc233" stop-opacity=".3"/><stop offset="1" stop-color="#ffc233" stop-opacity="0"/></radialGradient></defs>
+      <circle class="s-glow" cx="210" cy="140" r="130" fill="url(#sGlow)"/>
+      <g class="s-box"><g transform="rotate(-7 210 150)">
+        <rect class="s-line" x="150" y="106" width="120" height="90" rx="18"/>
+        <path class="s-heart" d="M210 177C190 164 178 153 180 140C183 126 202 124 210 139C218 124 237 126 240 140C242 153 230 164 210 177Z"/>
+        <g class="s-lid"><path class="s-line" d="M210 76C190 74 164 62 172 46C182 30 204 52 210 76C216 52 238 30 248 46C256 62 230 74 210 76Z"/><rect class="s-line s-paper" x="136" y="76" width="148" height="32" rx="13"/></g>
+      </g></g>
+      <g class="s-rays"><path d="M296 76L316 46M308 96L344 80"/></g>
+      <g class="s-moves"><path d="M124 100q-8 16 4 32M106 110q-5 9 1 18"/></g>
+      <g class="s-stars">
+        <g transform="translate(332 124)"><path class="s-star" d="M0-13C2-4 4-2 13 0C4 2 2 4 0 13C-2 4-4 2-13 0C-4-2-2-4 0-13Z"/></g>
+        <g transform="translate(96 66) scale(.8)"><path class="s-star" d="M0-13C2-4 4-2 13 0C4 2 2 4 0 13C-2 4-4 2-13 0C-4-2-2-4 0-13Z"/></g>
+        <g transform="translate(118 160) scale(.55)"><path class="s-star" d="M0-13C2-4 4-2 13 0C4 2 2 4 0 13C-2 4-4 2-13 0C-4-2-2-4 0-13Z"/></g>
+        <g transform="translate(300 24) scale(.6)"><path class="s-star" d="M0-13C2-4 4-2 13 0C4 2 2 4 0 13C-2 4-4 2-13 0C-4-2-2-4 0-13Z"/></g>
+      </g>
+      <g class="s-word" transform="translate(7 0)">
+        <path class="s-l" d="M60 250L74 298L88 264L102 298L116 250"/>
+        <path class="s-l" d="M135 270V298M135 250v1"/>
+        <path class="s-l" d="M177 271C170 264 153 266 155 276C157 284 179 280 178 290C177 301 159 301 152 294"/>
+        <path class="s-l" d="M196 250V298M196 280C200 264 225 263 225 282V298"/>
+        <path class="s-l s-me" d="M250 298V251L270 280L290 251V298"/>
+        <path class="s-l s-me" d="M312 280H350C350 254 312 254 312 280C312 304 338 307 350 294"/>
+      </g>
+    </svg>
     <p>Грузится дольше обычного. Проверьте интернет или <a href="">обновите страницу</a>.</p>
   </div>
   <div id="toast" role="status" aria-live="polite"></div>

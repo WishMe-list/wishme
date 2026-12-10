@@ -361,16 +361,48 @@ main:focus, main:focus-visible { outline: 0; }
 .post.taken .pimg img { filter: grayscale(.5); }
 .takennote { margin-top: auto; padding: 12px; border-radius: 12px; background: var(--sunk); color: var(--muted); text-align: center; font-weight: 700; }
 
-/* Заставка при запуске. Фон светлый в обеих темах: он нарисован в самой анимации */
-#splash { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #fcfcfc; color: #555; transition: opacity .3s ease; }
+/* Заставка при запуске: векторная анимация, фон и линии берутся из темы, поэтому у неё нет «краёв».
+   Сначала появляется подарок и по буквам название, потом крышка открывается; пока идёт загрузка, это повторяется. */
+#splash { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--bg); color: var(--muted); transition: opacity .35s ease; }
 #splash.off { opacity: 0; pointer-events: none; }
-#splash img { width: min(82vw, 400px); height: auto;
-  -webkit-mask-image: linear-gradient(to right, transparent 1%, #000 12%, #000 88%, transparent 99%), linear-gradient(to bottom, transparent 1%, #000 6%, #000 96%, transparent 99%);
-  -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, transparent 1%, #000 12%, #000 88%, transparent 99%), linear-gradient(to bottom, transparent 1%, #000 6%, #000 96%, transparent 99%); mask-composite: intersect; }
+.s-art { width: min(86vw, 400px); height: auto; overflow: visible; }
+.s-art * { transform-box: view-box; }
+.s-line { fill: none; stroke: var(--ink); stroke-width: 13; stroke-linecap: round; stroke-linejoin: round; }
+.s-paper { fill: var(--bg); }
+.s-heart { fill: #ffb400; transform-origin: 210px 150px; animation: sHeart 2s ease-in-out .6s infinite both; }
+.s-glow { transform-origin: 210px 140px; animation: sGlow 2s ease-in-out .6s infinite both; }
+.s-box { transform-origin: 210px 196px; animation: sDrop .55s cubic-bezier(.3, 1.5, .5, 1) both; }
+.s-lid { transform-origin: 210px 92px; animation: sLid 2s cubic-bezier(.45, 0, .3, 1) .6s infinite both; }
+.s-rays path, .s-moves path { fill: none; stroke-linecap: round; }
+.s-rays path { stroke: #ffb400; stroke-width: 13; }
+.s-moves path { stroke: var(--muted); stroke-width: 6; }
+.s-rays { transform-origin: 290px 100px; animation: sRays 2s ease-out .6s infinite both; }
+.s-moves { animation: sMoves 2s ease-out .6s infinite both; }
+.s-star { fill: #ffb400; transform-origin: 0 0; animation: sStar 2s ease-out .6s infinite both; }
+.s-stars g:nth-child(2) .s-star { animation-delay: .75s; } .s-stars g:nth-child(3) .s-star { animation-delay: .9s; } .s-stars g:nth-child(4) .s-star { animation-delay: 1.02s; }
+.s-l { fill: none; stroke: var(--ink); stroke-width: 13; stroke-linecap: round; stroke-linejoin: round; animation: sLetter .5s cubic-bezier(.3, 1.6, .5, 1) both; }
+.s-me { stroke: #ffb400; }
+.s-l:nth-child(1) { animation-delay: .2s; } .s-l:nth-child(2) { animation-delay: .27s; } .s-l:nth-child(3) { animation-delay: .34s; }
+.s-l:nth-child(4) { animation-delay: .41s; } .s-l:nth-child(5) { animation-delay: .52s; } .s-l:nth-child(6) { animation-delay: .59s; }
+@keyframes sDrop { from { opacity: 0; transform: translateY(-34px) scale(.6); } }
+@keyframes sLetter { from { opacity: 0; transform: translateY(26px); } }
+@keyframes sLid {
+  0%, 100% { transform: none; }
+  7% { transform: rotate(4deg); } 13% { transform: rotate(-4deg) translateY(3px); }
+  30% { transform: translate(-8px, -34px) rotate(-19deg); }
+  42% { transform: translate(-7px, -28px) rotate(-15deg); }
+  58% { transform: translate(-8px, -31px) rotate(-17deg); }
+  76% { transform: translateY(3px) rotate(1deg); } 84% { transform: none; }
+}
+@keyframes sHeart { 0%, 13%, 84%, 100% { transform: scale(1); } 30% { transform: translateY(-5px) scale(1.2); } 44% { transform: translateY(-2px) scale(1.06); } 58% { transform: translateY(-4px) scale(1.16); } }
+@keyframes sGlow { 0%, 12%, 88%, 100% { opacity: 0; transform: scale(.4); } 32%, 62% { opacity: 1; transform: scale(1); } }
+@keyframes sRays { 0%, 18%, 90%, 100% { opacity: 0; transform: scale(.3); } 32% { opacity: 1; transform: scale(1.12); } 44%, 70% { opacity: 1; transform: scale(1); } }
+@keyframes sMoves { 0%, 4%, 36%, 100% { opacity: 0; } 12%, 24% { opacity: 1; } }
+@keyframes sStar { 0%, 20%, 82%, 100% { opacity: 0; transform: scale(0) rotate(-45deg); } 38% { opacity: 1; transform: scale(1.25) rotate(8deg); } 55% { opacity: 1; transform: scale(.9) rotate(0); } }
+@media (prefers-reduced-motion: reduce) { .s-art * { animation: none !important; } .s-glow, .s-moves, .s-stars, .s-rays { display: none; } }
 #splash p { position: absolute; bottom: 12vh; left: 24px; right: 24px; margin: 0; text-align: center; font-size: 14px; opacity: 0; visibility: hidden; animation: splashSlow 0s 10s forwards; }
-#splash a { color: #8a5a00; }
+#splash a { color: var(--brand-text); }
 @keyframes splashSlow { to { opacity: 1; visibility: visible; } }
-
 /* Новогодний сезон (класс festive ставит app.js) ------------------------- */
 .festive .top::before, .festive .top::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; margin-top: -7px; height: 26px; background-repeat: repeat-x; pointer-events: none; animation: twinkle 2.2s ease-in-out infinite; }
 .festive .top::before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='26'%3E%3Cpath d='M0 3Q37 21 75 4T150 3' fill='none' stroke='%234d7a62' stroke-width='1.5'/%3E%3Cellipse cx='20' cy='15' rx='3.5' ry='5' fill='%23e5534b'/%3E%3Cellipse cx='96' cy='16' rx='3.5' ry='5' fill='%234fb286'/%3E%3C/svg%3E"); animation-name: none; }
