@@ -82,14 +82,22 @@ async function boot() {
   auth.onChange(onUser);
 }
 
+// Название товара из текста «Поделиться»: всё, кроме ссылки, без хвостов вроде «купить на Ozon».
+function shareTitle(text, url) {
+  let s = String(text || '').replace(url || '\u0000', ' ').replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^(смотри(те)?|посмотри(те)?|look)[:!,.\s-]*/i, '')
+    .replace(/[\s,.:;—–-]*(купить|заказать)?\s*(на|в)?\s*(ozon|озон|wildberries|вайлдберриз|wb|яндекс\s*маркет)[\s.!]*$/i, '')
+    .replace(/^[«"']|[»"':,.;—–-]+$/g, '').trim();
+  return s.length > 120 ? s.slice(0, 120) : s;
+}
+
 // Android: «Поделиться» из магазина попадает сюда параметрами адреса.
 function captureShare() {
   const q = new URLSearchParams(location.search);
   const text = [q.get('url'), q.get('text'), q.get('title')].filter(Boolean).join(' ');
   const url = extractUrl(text);
   if (url || q.get('title')) {
-    let title = (q.get('title') || q.get('text') || '').replace(url, '').replace(/\s+/g, ' ').trim();
-    if (title.length > 120) title = title.slice(0, 120);
+    const title = shareTitle(q.get('title') || q.get('text') || '', url);
     const keep = new URLSearchParams(location.search).has('demo') ? '?demo' : '';
     history.replaceState(null, '', location.pathname + keep);
     location.hash = '#/add?' + new URLSearchParams({ url, title }).toString();
@@ -1408,7 +1416,7 @@ async function loadPreview(silent) {
   const box = $('f_prev'); if (box) box.textContent = 'Ищем фото и название…';
   try {
     const p = await api.preview(url);
-    if (p?.blocked) { if (box) box.textContent = 'Магазин попросил пройти проверку на робота — фото не подтянулось. Введите название и добавьте фото вручную (скриншот или «Поделиться» картинкой).'; return; }
+    if (p?.blocked) { if (box) box.textContent = 'Этот магазин не отдаёт фото и название по ссылке. Совет: в приложении магазина нажмите «Поделиться → Копировать», затем здесь «📋 Вставить» — название подставится само. Фото добавьте скриншотом.'; return; }
     if (!p || (!p.title && !p.image)) { if (box) box.textContent = 'Автоматически подтянуть не получилось — введите название и добавьте фото вручную.'; return; }
     if (p.title && !val('f_title')) $('f_title').value = p.title.slice(0, 120);
     if (p.price && !val('f_price')) $('f_price').value = fmtPrice(String(p.price));
@@ -1608,7 +1616,15 @@ const acts = {
     S.form.src = src; S.form.image = toJpeg(cv, 440000, 0.82); $('f_photo').innerHTML = photoPreview(S.form.image);
   },
   pasteUrl: async () => {
-    try { const t = await navigator.clipboard.readText(); const u = extractUrl(t); if (u) { $('f_url').value = u; $('f_shop').value = shopOf(u) || ''; loadPreview(); } else toast('В буфере нет ссылки'); }
+    try {
+      const t = await navigator.clipboard.readText(); const u = extractUrl(t);
+      if (!u) { toast('В буфере нет ссылки'); return; }
+      $('f_url').value = u; $('f_shop').value = shopOf(u) || '';
+      // «Поделиться → Копировать» в приложениях Ozon/WB кладёт в буфер название товара вместе со ссылкой
+      const name = shareTitle(t, u);
+      if (name && !val('f_title')) $('f_title').value = name;
+      loadPreview();
+    }
     catch { toast('Вставьте ссылку вручную: нажмите и удерживайте поле'); }
   },
   loadPreview: () => loadPreview(false),

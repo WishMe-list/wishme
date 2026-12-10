@@ -39,9 +39,8 @@ export const CONFIG = {
     vapidKey: 'BEH-q_zjqYpuqqhGllEpNHAMXRa7FhTWxCp3Gc05ioelh8MV78g0R7NpNn3PhgPwDYvTKUmm0E1viuijW67Ftr0',
   },
 
-  // Адрес функции для превью ссылок (Cloudflare Worker), см. docs/SETUP.md.
-  // Пусто = превью отключены, фото и название вводятся вручную.
-  previewUrl: '',
+  // Превью ссылок: сервер на Vercel (push-server/api/preview.js). Пусто = превью отключены.
+  previewUrl: 'https://wishme-push.vercel.app/api/preview',
 
   // Только для разработки: подключаться к локальным эмуляторам Firebase.
   emulator: false
