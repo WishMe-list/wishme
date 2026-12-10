@@ -1,6 +1,7 @@
 import { CONFIG } from './config.js';
 import { cropImage, toJpeg } from './cropper.js';
 import { createApi } from './api.js';
+import { guideBody, ABOUT, GUIDE_SEEN } from './guide.js';
 import { enablePush, disablePush, pushActive, pushConfigured } from './push.js';
 import { esc, safeUrl, extractUrl, shopOf, SHOP_NAMES, resizeImage, makeThumb, ago, copyText, plural, COLORS, COLOR_NAMES, EMOJIS, trapFocus } from './util.js';
 
@@ -135,14 +136,24 @@ function scheduleBdSync() {
   }, 3000);
 }
 // Push: только настоящий режим, ключ в config.js и уже выданное разрешение. Тихо, без ошибок на экран, если не вышло.
+let pushError = '';   // причина последней неудачи: показываем на экране, чтобы с телефона было видно, что пошло не так
 async function startPush(loud) {
   if (demoMod || !pushConfigured(CONFIG.push)) return;
   try {
-    const id = await enablePush(api, uid(), CONFIG.push, S.me?.name || '');
-    if (id) { bdSig = ''; scheduleBdSync(); }
-    if (loud) toast(id ? 'Push включены' : 'Не удалось включить push');
-  } catch (e) { console.warn('push', e); if (loud) toast('Не удалось включить push'); }
-  if (notifBox) notifBox.innerHTML = notifBox();
+    if (loud) toast('Включаю push…');
+    // Браузер может молчать бесконечно (service worker не готов, служба push недоступна) — ждём не дольше 20 секунд.
+    const late = new Promise((_, no) => setTimeout(() => no(new Error('нет ответа за 20 секунд')), 20000));
+    const ok = await Promise.race([enablePush(api, uid(), CONFIG.push, S.me?.name || ''), late]);
+    pushError = ok ? '' : 'этот браузер не поддерживает push';
+    if (ok) { bdSig = ''; scheduleBdSync(); }
+    if (loud) toast(ok ? 'Push включены' : 'Не удалось включить push');
+  } catch (e) {
+    console.warn('push', e);
+    pushError = `${e?.name || 'Ошибка'}: ${e?.message || e}`;
+    if (loud) toast('Не удалось включить push');
+  }
+  const box = $('notifBox');
+  if (box) box.innerHTML = notifBox();
 }
 
 // ---- «Спасибо»: сколько раз человеку сказали, было ли оно за конкретный подарок, какие карточки я скрыл
@@ -328,6 +339,13 @@ function route() {
   return { name: p[0] || 'feed', a: p[1], b: p[2], q: new URLSearchParams(query) };
 }
 // Экраны, где пользователь печатает: из-за обновления данных их не перерисовываем.
+const guideSeen = () => { try { return !!localStorage.getItem(GUIDE_SEEN); } catch { return true; } };
+// Инструкция доступна и до входа (по ссылке с экрана входа).
+function viewGuideOut() {
+  document.title = `Как это работает · ${NAME}`;
+  return `<header class="top"><div class="row"><button class="back" data-act="guideDone" aria-label="Назад">←</button><h1>Как это работает</h1></div></header><main>${guideBody({ done: '<button class="btn block" data-act="guideDone">Понятно</button>' })}</main>`;
+}
+const guideLink = '<div class="center" style="padding:12px 0 0"><a href="#/guide">Что такое WishMe и как это работает</a></div>';
 const FORMS = new Set(['auth', 'nogroup', 'add', 'edit', 'own', 'settings']);
 function render(force = false) {
   if (queued && !force) return;
@@ -339,13 +357,16 @@ window.addEventListener('hashchange', () => render(true));
 
 function draw(force) {
   const r = route();
-  const screen = S.state === 'app' ? r.name : S.state;
+  // Один раз, при первом открытии ленты, показываем инструкцию.
+  if (S.state === 'app' && r.name === 'feed' && !guideSeen()) { location.hash = '#/guide'; return; }
+  const screen = S.state === 'app' || r.name === 'guide' ? r.name : S.state;
   const key = [S.state, S.authMode, screen, r.a, r.b].join('|');
   if (!force && key === lastKey && FORMS.has(screen)) return;
   const same = key === lastKey;
   lastKey = key;
   let html = '';
   if (S.state === 'loading') html = '<p class="boot">Загрузка…</p>';
+  else if (r.name === 'guide' && S.state !== 'app') html = viewGuideOut();
   else if (S.state === 'auth') html = viewAuth();
   else if (S.state === 'nogroup') html = viewNoGroup();
   else if (S.state === 'pending') html = viewPending();
@@ -675,11 +696,11 @@ function reminder() {
 function viewAuth() {
   if (demoMod) {
     return `<main><div class="center" style="padding-bottom:8px"><div class="logo-alt">${brand(true)}</div><p class="tagline">Демо-режим: данные лежат только в этом браузере.<br>Выберите, кем войти:</p></div>
-      <div class="user-pick">${demoMod.DEMO_USERS.map((u) => `<button data-act="demoAs" data-uid="${u.uid}"><b>${esc(u.name)}</b><small>${esc(u.note)}</small></button>`).join('')}</div></main>`;
+      <div class="user-pick">${demoMod.DEMO_USERS.map((u) => `<button data-act="demoAs" data-uid="${u.uid}"><b>${esc(u.name)}</b><small>${esc(u.note)}</small></button>`).join('')}</div>${guideLink}</main>`;
   }
   const m = S.authMode;
   document.title = `${m === 'signup' ? 'Регистрация' : 'Вход'} · ${NAME}`;
-  return `<main><h1 class="sr">${m === 'signup' ? 'Регистрация' : 'Вход'} в ${esc(NAME)}</h1><div class="center" style="padding-bottom:8px"><div class="logo-alt">${brand(true)}</div><p class="tagline">Твои желания. Подарки близким.<br>Приятные сюрпризы.</p></div>
+  return `<main><h1 class="sr">${m === 'signup' ? 'Регистрация' : 'Вход'} в ${esc(NAME)}</h1><div class="center" style="padding-bottom:8px"><div class="logo-alt">${brand(true)}</div><p class="tagline">Твои желания. Подарки близким.<br>Приятные сюрпризы.</p><p class="muted small">${esc(ABOUT)}</p></div>
     <div class="card pad">
       <div class="seg"><button aria-pressed="${m === 'signin'}" class="${m === 'signin' ? 'on' : ''}" data-act="authMode" data-m="signin">Вход</button><button aria-pressed="${m === 'signup'}" class="${m === 'signup' ? 'on' : ''}" data-act="authMode" data-m="signup">Регистрация</button></div>
       <form data-form="${m}">
@@ -692,13 +713,13 @@ function viewAuth() {
       <div class="center" style="padding:10px 0 4px"><span class="muted small">или</span></div>
       <button class="btn alt block" data-act="google">Войти через Google</button>
       ${m === 'signin' ? `<div class="center" style="padding:12px 0 0"><a href="#" data-act="authMode" data-m="reset">Забыли пароль?</a></div>` : ''}`}
-    </div></main>`;
+    </div>${guideLink}</main>`;
 }
 
 function viewNoGroup() {
   const pre = sessionStorage.getItem('joinCode') || '';
   const nm = S.user.displayName || (S.user.email || '').split('@')[0] || '';
-  return `<main><div class="center"><h1>Добро пожаловать!</h1><p class="muted">Вступите в семейную группу по коду приглашения или создайте свою.</p></div>
+  return `<main><div class="center"><h1>Добро пожаловать!</h1><p class="muted">Вступите в семейную группу по коду приглашения или создайте свою.</p><a href="#/guide">Как это работает</a></div>
     <div class="card pad"><h3>Вступить по коду</h3>
       <label for="jname">Ваше имя (его увидят близкие)</label><input id="jname" type="text" maxlength="40" value="${esc(nm)}">
       <label for="jcode">Код приглашения</label><input id="jcode" type="text" value="${esc(pre)}" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="вставьте код или ссылку">
@@ -736,7 +757,7 @@ function badgeCount() {
 
 function viewApp(r) {
   const tabs = [['feed', 'Лента'], ['people', 'Люди'], ['mine', 'Желания'], ['alerts', 'События'], ['settings', 'Профиль']];
-  const activeTab = { person: 'people', own: 'people', wish: 'feed', add: 'mine', edit: 'mine', admin: 'settings', groups: 'settings' }[r.name] || r.name;
+  const activeTab = { person: 'people', own: 'people', wish: 'feed', add: 'mine', edit: 'mine', guide: 'settings', admin: 'settings', groups: 'settings' }[r.name] || r.name;
   let body, title = NAME, back = false;
   switch (r.name) {
     case 'people': body = viewPeople(); title = 'Люди'; break;
@@ -749,6 +770,7 @@ function viewApp(r) {
     case 'alerts': body = viewAlerts(); title = 'События'; break;
     case 'settings': ({ body, title, back } = viewSettings(r.a)); break;
     case 'admin': body = viewAdmin(r.a); title = 'Администратор'; back = true; break;
+    case 'guide': body = guideBody({ done: '<button class="btn block" data-act="guideDone">Понятно</button>' }); title = 'Как это работает'; back = true; break;
     case 'groups': body = viewGroups(); title = 'Мои группы'; back = true; break;
     default: body = viewFeed(); title = NAME;
   }
@@ -1168,6 +1190,7 @@ function settingsMenu() {
       ${mrow('#/groups', '👥', 'Мои группы', esc(groups.map(gnameOf).join(', ')) || 'Вступить или создать')}
       ${admins}
       ${mrow('#/settings/look', '🎨', 'Оформление', THEME_NAMES[window.getThemePref()] || '')}
+      ${mrow('#/guide', '❓', 'Как это работает', 'Коротко, с картинками')}
       ${mrow('#/settings/about', 'ℹ️', 'О приложении', 'Версия ' + esc(CONFIG.version))}
     </nav>
     <button class="btn alt block logout" data-act="signout">Выйти из аккаунта</button>`;
@@ -1211,7 +1234,8 @@ function settingsAbout() {
 function pushLine() {
   if (demoMod || !pushConfigured(CONFIG.push)) return '<p class="muted small">Пока приложение открыто, сообщения приходят внутри него. Push на закрытое приложение в этой сборке не подключены.</p>';
   return pushActive(uid()) ? '<p class="small"><span class="chip ok">Push на этом устройстве ✓</span> приходят и на закрытое приложение.</p>'
-    : '<div class="btns"><button class="btn sm" data-act="enablePush">📲 Получать, когда приложение закрыто</button></div>';
+    : '<div class="btns"><button class="btn sm" data-act="enablePush">📲 Получать, когда приложение закрыто</button></div>'
+      + (pushError ? `<p class="small warnt" role="alert">Не получилось. ${esc(pushError)}</p>` : '');
 }
 function notifBox() {
   const about = '<p class="muted small">Сообщим, когда кто-то хочет обменяться желаниями, прислал подарок или код получения, готов получить подарок или уже получил его.</p>';
@@ -1413,6 +1437,10 @@ const acts = {
     const { o, id } = el.dataset;
     if (!(await ask('Удалить этот план подарка?', 'Удалить'))) return false;
     return run(() => api.removeOwn(o, id), 'План удалён');
+  },
+  guideDone() {
+    try { localStorage.setItem(GUIDE_SEEN, '1'); } catch { /* ok */ }
+    location.hash = '#/feed';
   },
   async giftReady(el) { return run(() => api.giftReady(el.dataset.id), 'Дарителю отправлено: вы готовы получить'); },
   async giftDone(el) { return run(() => api.giftDone(el.dataset.id), 'Приятного пользования! 🎉'); },

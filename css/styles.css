@@ -286,6 +286,22 @@ input:focus, textarea:focus, select:focus { outline: 0; border-color: var(--bran
 .post .meta { display: flex; gap: 10px; align-items: baseline; font-size: 15px; }
 .post .actbar { margin-top: auto; padding-top: 10px; }
 .ownimg { display: block; width: 100%; max-height: 170px; object-fit: contain; border-radius: 12px; background: var(--sunk); margin-bottom: 8px; }
+/* «Как это работает» */
+.gintro p { margin: 10px 0 0; font-size: 16px; }
+.gsteps { list-style: none; margin: 0; padding: 0; }
+.gsteps h3 { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; }
+.gsteps p { margin: 0; font-size: 14px; color: var(--muted); }
+.gnum { width: 26px; height: 26px; border-radius: 50%; background: var(--brand); color: var(--on-brand); font-size: 14px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.gart { min-height: 112px; border-radius: 16px; background: var(--soft); display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; }
+.gbig { font-size: 56px; }
+.garrow, .gplus { font-size: 22px; color: var(--brand-text); font-weight: 800; }
+.gtile, .gface { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; text-align: center; }
+.gtile { flex: 1 1 0; min-width: 0; max-width: 84px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 3px; align-self: stretch; justify-content: center; }
+.gtile b { font-size: 24px; }
+.gface b { width: 52px; height: 52px; border-radius: 50%; background: var(--card); border: 2px solid var(--brand); font-size: 26px; display: flex; align-items: center; justify-content: center; }
+.gwish { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 8px; width: 130px; font-size: 13px; }
+.gwish i { font-style: normal; font-weight: 800; color: var(--brand-text); }
+.gphoto { font-size: 34px; text-align: center; background: var(--sunk); border-radius: 10px; margin-bottom: 4px; }
 .endmark { text-align: center; color: var(--muted); padding: 26px 0 8px; }
 /* Низкие экраны: плотнее отступы поста */
 @media (max-height: 700px) {

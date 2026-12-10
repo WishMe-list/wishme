@@ -74,7 +74,7 @@ const okEndpoint = (e) => { try { const u = new URL(e); return u.protocol === 'h
 // Отправить сообщение всем устройствам человека. Мёртвые подписки (404/410) выбрасываем.
 export async function notify(env, uid, msg) {
   const rec = await env.PUSH.get(`u:${uid}`, 'json');
-  if (!rec?.subs?.length) return 0;
+  if (!rec?.subs?.length) { console.log('push: получатель не подписан'); return 0; }
   const body = await Promise.all(rec.subs.map(async (sub) => {
     try {
       const r = await fetch(sub.endpoint, {
@@ -82,8 +82,9 @@ export async function notify(env, uid, msg) {
         headers: { 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: '86400', Urgency: 'normal', Authorization: await vapidHeader(env, sub.endpoint) },
         body: await encryptPayload(sub, JSON.stringify(msg))
       });
+      console.log('push', new URL(sub.endpoint).hostname, r.status, r.ok ? '' : (await r.text()).slice(0, 200));
       return { sub, gone: r.status === 404 || r.status === 410, ok: r.ok };
-    } catch { return { sub, gone: false, ok: false }; }
+    } catch (e) { console.log('push error', String(e).slice(0, 200)); return { sub, gone: false, ok: false }; }
   }));
   if (body.some((x) => x.gone)) await env.PUSH.put(`u:${uid}`, JSON.stringify({ ...rec, subs: rec.subs.filter((s) => !body.find((x) => x.sub === s && x.gone)) }));
   return body.filter((x) => x.ok).length;
@@ -138,12 +139,16 @@ export async function resolveEvent(env, token, me, ev) {
     }
     case 'link': {
       if (!idOk(ev.id)) return null;
-      const l = await fsTok(`links/${ev.id}`, ['from', 'to', 'status']);
+      const l = await fsTok(`links/${ev.id}`, ['from', 'to', 'status', 'createdAt', 'via']);
       if (!l) return null;
+      const myName = async () => {
+        const m = idOk(l.via) ? await fsTok(`groups/${l.via}/members/${me}`, ['name']) : null;
+        return clean(m?.name, 40) || nameOf(env, me);
+      };
       if (ev.stage === 'request' && l.from === me && l.status === 'pending')
-        return { to: [l.to], tag: `l:${ev.id}:q`, msg: { title: '🤝 Запрос на обмен', body: `${await nameOf(env, me)} хочет обменяться желаниями`, url: './#/alerts' } };
+        return { to: [l.to], tag: `l:${ev.id}:q:${l.createdAt || 0}`, msg: { title: '🤝 Запрос на обмен', body: `${await myName()} хочет обменяться желаниями`, url: './#/alerts' } };
       if (ev.stage === 'accepted' && l.to === me && l.status === 'active')
-        return { to: [l.from], tag: `l:${ev.id}:a`, msg: { title: '✅ Обмен принят', body: `${await nameOf(env, me)} принял(а) ваш запрос`, url: './#/alerts' } };
+        return { to: [l.from], tag: `l:${ev.id}:a:${l.createdAt || 0}`, msg: { title: '✅ Обмен принят', body: `${await myName()} принял(а) ваш запрос`, url: './#/alerts' } };
       return null;
     }
     case 'poolout': {
@@ -228,8 +233,9 @@ export default {
       if (!r) return json({ ok: false });
       // Одно и то же событие шлём один раз (повторные нажатия, сбои сети).
       if (await env.PUSH.get(`d:${r.tag}`)) return json({ ok: true, dup: true });
-      await env.PUSH.put(`d:${r.tag}`, '1', { expirationTtl: 30 * 86400 });
       let sent = 0; for (const u of r.to) sent += await notify(env, u, { ...r.msg, tag: r.tag });
+      // Не доставили (получатель ещё не подписан, сбой сети) — не запоминаем, чтобы следующая попытка прошла.
+      if (sent) await env.PUSH.put(`d:${r.tag}`, '1', { expirationTtl: 30 * 86400 });
       return json({ ok: true, sent });
     }
     return json({ error: 'not found' }, 404);
