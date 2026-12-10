@@ -60,8 +60,50 @@ export function trapFocus(layer, onEscape) {
 export const EMOJIS = ['🙂', '😎', '🦊', '🐱', '🐶', '🐼', '🦄', '🌸', '🍀', '⭐', '🚀', '🎸', '🧔', '👩', '🧑', '👧', '👦', '🧓'];
 export const colorFor = (seed) => COLORS[[...String(seed)].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
 
-// Уменьшаем картинку в телефоне до небольшого JPEG (в базе хранится как строка).
-export function resizeImage(file, maxSide = 640, quality = 0.75) {
+// ---- Фото: размеры и формат --------------------------------------------------------------
+// Основное фото желания: 1080 px по длинной стороне (чётко на экране телефона), лимит строки ~300 000 символов (~220 КБ).
+// Превью для плиток: 480 px, до THUMB_MAX символов. Формат WebP (на ~25–35% легче JPEG при том же качестве),
+// если браузер умеет его кодировать (Chrome, Android, Firefox); иначе JPEG (например, Safari на iPhone).
+export const PHOTO_SIDE = 1080, PHOTO_MAX = 300000;
+let webpOk;
+export function canWebp() {
+  if (webpOk === undefined) {
+    try { const c = document.createElement('canvas'); c.width = c.height = 2; webpOk = c.toDataURL('image/webp', 0.8).startsWith('data:image/webp'); }
+    catch { webpOk = false; }
+  }
+  return webpOk;
+}
+// Кодируем canvas в строку data:, снижая качество (а если не хватает — размер), пока не влезет в maxLen.
+export function encodeImage(canvas, maxLen = Infinity, quality = 0.8, minQuality = 0.5) {
+  const type = canWebp() ? 'image/webp' : 'image/jpeg';
+  let c = canvas;
+  for (;;) {
+    for (let q = quality; q >= minQuality - 1e-9; q -= 0.08) {
+      const out = c.toDataURL(type, q);
+      if (out.length <= maxLen) return out;
+    }
+    if (Math.max(c.width, c.height) < 240) return c.toDataURL(type, minQuality);
+    c = scaleCanvas(c, 0.85);
+  }
+}
+// Плавное уменьшение: шагами не более чем вдвое, иначе canvas теряет резкость и даёт «лесенку».
+function scaleCanvas(src, k) {
+  let cur = src, w = src.width, h = src.height;
+  const tw = Math.max(1, Math.round(src.width * k)), th = Math.max(1, Math.round(src.height * k));
+  do {
+    w = Math.max(tw, Math.round(w / 2)); h = Math.max(th, Math.round(h / 2));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); // прозрачный фон PNG иначе станет чёрным
+    ctx.drawImage(cur, 0, 0, w, h);
+    cur = c;
+  } while (w > tw || h > th);
+  return cur;
+}
+
+// Уменьшаем картинку в телефоне (в базе хранится как строка data:). maxLen — лимит длины строки.
+export function resizeImage(file, maxSide = PHOTO_SIDE, quality = 0.8, maxLen = Infinity) {
   return new Promise((resolve, reject) => {
     // file может быть файлом или готовой строкой data:image/... (например, от превью ссылки)
     const isStr = typeof file === 'string';
@@ -69,31 +111,27 @@ export function resizeImage(file, maxSide = 640, quality = 0.75) {
     const url = isStr ? file : URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      const k = Math.min(1, maxSide / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(img.width * k));
-      c.height = Math.max(1, Math.round(img.height * k));
-      const ctx = c.getContext('2d');
-      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); // прозрачный фон PNG иначе станет чёрным
-      ctx.drawImage(img, 0, 0, c.width, c.height);
+      const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+      // Первый шаг — не больше 2× целевого размера и не больше 4096 px: Safari на iPhone не создаёт огромные canvas.
+      const k0 = Math.min(1, Math.min(maxSide * 2, 4096) / Math.max(W, H));
+      const base = document.createElement('canvas');
+      base.width = Math.max(1, Math.round(W * k0)); base.height = Math.max(1, Math.round(H * k0));
+      const ctx = base.getContext('2d');
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, base.width, base.height); // прозрачный фон PNG иначе станет чёрным
+      ctx.drawImage(img, 0, 0, base.width, base.height);
       if (!isStr) URL.revokeObjectURL(url);
-      resolve(c.toDataURL('image/jpeg', quality));
+      const k = Math.min(1, maxSide / Math.max(base.width, base.height));
+      resolve(encodeImage(k < 1 ? scaleCanvas(base, k) : base, maxLen, quality));
     };
     img.onerror = () => { if (!isStr) URL.revokeObjectURL(url); reject(new Error('Не удалось открыть картинку')); };
     img.src = url;
   });
 }
 
-// Маленькое превью для списков (до ~30 КБ): сторона 360 px, качество снижаем, пока не влезет в лимит базы.
+// Превью для плиток (до ~28 КБ): сторона 480 px; качество, а при нужде и размер, снижаются, пока не влезет в лимит базы.
 export const THUMB_MAX = 38000;
-export async function makeThumb(img) {
-  let t = '';
-  for (const q of [0.7, 0.55, 0.4]) {
-    t = await resizeImage(img, 360, q);
-    if (t.length <= THUMB_MAX) return t;
-  }
-  return resizeImage(img, 240, 0.4);
-}
+export const makeThumb = (img) => resizeImage(img, 480, 0.72, THUMB_MAX);
 
 export function ago(ts) {
   if (!ts) return '';

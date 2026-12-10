@@ -1,9 +1,9 @@
 import { CONFIG } from './config.js';
-import { cropImage, toJpeg } from './cropper.js';
+import { cropImage } from './cropper.js';
 import { createApi } from './api.js';
 import { guideBody, ABOUT, GUIDE_SEEN } from './guide.js';
 import { enablePush, disablePush, pushActive, pushConfigured } from './push.js';
-import { esc, safeUrl, extractUrl, shopOf, SHOP_NAMES, resizeImage, makeThumb, ago, copyText, plural, COLORS, COLOR_NAMES, EMOJIS, trapFocus } from './util.js';
+import { esc, safeUrl, extractUrl, shopOf, SHOP_NAMES, resizeImage, makeThumb, encodeImage, PHOTO_SIDE, PHOTO_MAX, ago, copyText, plural, COLORS, COLOR_NAMES, EMOJIS, trapFocus } from './util.js';
 
 const $app = document.getElementById('app');
 const NAME = CONFIG.appName;
@@ -1422,7 +1422,7 @@ async function loadPreview(silent) {
     if (p.price && !val('f_price')) $('f_price').value = fmtPrice(String(p.price));
     if (p.image && /^data:image\//.test(p.image) && !S.form.image) {
       S.form.src = p.image;
-      S.form.image = await resizeImage(p.image, 640, 0.75); // ужимаем, чтобы влезло в лимит базы
+      S.form.image = await resizeImage(p.image, PHOTO_SIDE, 0.8, PHOTO_MAX);
       $('f_photo').innerHTML = photoPreview(S.form.image);
     }
     if (box) box.textContent = p.demo ? 'Демо: в настоящей версии здесь подставляются фото и название товара.' : 'Готово ✓ Проверьте название и фото.';
@@ -1611,9 +1611,9 @@ const acts = {
     const src = S.form.src || S.form.image;
     if (S.form.image === null && !S.form.src) return toast('Фото ещё загружается, попробуйте через секунду');
     if (!imgSrc(src)) return toast('Сначала выберите фото');
-    const cv = await cropImage(src, { aspect: 4 / 3, outW: 800, start: 'fit', title: 'Фото желания' });
+    const cv = await cropImage(src, { aspect: 4 / 3, outW: PHOTO_SIDE, start: 'fit', title: 'Фото желания' });
     if (!cv) return;
-    S.form.src = src; S.form.image = toJpeg(cv, 440000, 0.82); $('f_photo').innerHTML = photoPreview(S.form.image);
+    S.form.src = src; S.form.image = encodeImage(cv, PHOTO_MAX, 0.8); $('f_photo').innerHTML = photoPreview(S.form.image);
   },
   pasteUrl: async () => {
     try {
@@ -1683,7 +1683,7 @@ const acts = {
 async function cropAvatar(src) {
   const cv = await cropImage(src, { aspect: 1, round: true, outW: 128, start: 'fill', title: 'Ваш аватар' });
   if (!cv) return;
-  S.form.photoSrc = src; S.form.photo = toJpeg(cv, 19000, 0.85);
+  S.form.photoSrc = src; S.form.photo = encodeImage(cv, 19000, 0.85);
   refreshAvatarPick();
 }
 
@@ -1783,14 +1783,14 @@ document.addEventListener('change', async (e) => {
   if (t.id === 's_theme') { window.setThemePref(t.value); return; }
   try {
     if (t.id === 'f_file' && t.files[0]) {
-      S.form.src = await resizeImage(t.files[0], 1600, 0.9); // оригинал для редактора
-      S.form.image = await resizeImage(S.form.src, 640, 0.75); $('f_photo').innerHTML = photoPreview(S.form.image); t.value = '';
+      S.form.src = await resizeImage(t.files[0], 2160, 0.92); // оригинал для редактора (в базу не идёт)
+      S.form.image = await resizeImage(S.form.src, PHOTO_SIDE, 0.8, PHOTO_MAX); $('f_photo').innerHTML = photoPreview(S.form.image); t.value = '';
     } else if (t.id === 's_file' && t.files[0]) {
       const src = await resizeImage(t.files[0], 1200, 0.9); t.value = '';
       await cropAvatar(src);
     }
     else if (t.dataset?.file === 'code' && t.files[0]) {
-      const img = await resizeImage(t.files[0], 1000, 0.8);
+      const img = await resizeImage(t.files[0], 1280, 0.85, 440000);
       await run(() => api.giftCode(t.dataset.id, img), 'Код отправлен');
     }
   } catch (err) { toast(errText(err)); }

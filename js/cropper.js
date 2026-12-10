@@ -112,9 +112,3 @@ export function cropImage(src, { aspect = 1, round = false, outW = 800, start = 
   }
 }
 
-// Сохраняем кадр в JPEG, снижая качество, пока строка не влезет в лимит базы.
-export function toJpeg(canvas, maxLen, quality = 0.85) {
-  let q = quality, out = canvas.toDataURL('image/jpeg', q);
-  while (out.length > maxLen && q > 0.3) { q -= 0.1; out = canvas.toDataURL('image/jpeg', q); }
-  return out;
-}
