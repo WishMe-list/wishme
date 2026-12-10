@@ -164,7 +164,7 @@ function viewLogin() {
     : `<label for="a_login" style="margin-top:0">Логин</label><input id="a_login" type="text" autocomplete="username" autocapitalize="none" maxlength="60" required>
       <label for="a_pw">Пароль</label><input id="a_pw" type="password" autocomplete="current-password" maxlength="200" required>`}
     <div class="err" id="err" role="alert">${esc(error)}</div>
-    <button class="btn block" ${busy ? 'disabled' : ''}>${ticket ? 'Войти' : 'Получить код'}</button>
+    <button class="btn block" ${busy ? 'disabled' : ''}>${ticket ? 'Войти' : 'Продолжить'}</button>
     ${ticket ? '<button type="button" class="btn block alt" data-act="back" style="margin-top:8px">Назад</button>' : ''}</form></div></main>`;
 }
 
