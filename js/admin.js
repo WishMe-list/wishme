@@ -6,7 +6,8 @@ const API = ['localhost', '127.0.0.1'].includes(location.hostname) ? '/api' : CO
 const SKEY = 'wishme-admin';           // sessionStorage: закрыли вкладку — входить заново
 const $ = (id) => document.getElementById(id);
 const app = $('app');
-let data = null, ticket = '', query = '', error = '', busy = false;
+let data = null, ticket = '', mode = '', query = '', error = '', busy = false;
+const TKEY = 'wishme-admin-ticket'; // ждём ссылку из письма: билет хранится в этом браузере 10 минут
 
 async function call(op, body = {}) {
   const session = sessionStorage.getItem(SKEY);
@@ -152,6 +153,10 @@ const viewJournal = () => list(data.journal.map((j) => `<div class="item"><span 
 const TABS = [['people', 'Люди'], ['gifts', 'Подарки'], ['groups', 'Группы'], ['feed', 'Лента'], ['send', 'Рассылка'], ['journal', 'Журнал']];
 
 function viewLogin() {
+  if (ticket && mode === 'link') return `<main><div class="login"><h1 class="center">Админка WishMe</h1><div class="card pad">
+    <p style="margin-top:0">Мы отправили письмо на почту администратора. Откройте ссылку из него <b>в этом же браузере</b> — вход завершится сам. Ссылка действует 10 минут.</p>
+    <p class="muted small">Письмо придёт от Firebase (noreply@wishme-list.firebaseapp.com). Если его нет — проверьте «Спам».</p>
+    <button type="button" class="btn block alt" data-act="back">Назад</button></div></div></main>`;
   return `<main><div class="login"><h1 class="center">Админка WishMe</h1>
     <form class="card pad" data-form="${ticket ? 'code' : 'login'}">
     ${ticket ? `<p class="muted small" style="margin-top:0">Мы отправили код на почту администратора. Он действует 10 минут.</p>
@@ -190,7 +195,7 @@ const CONFIRM = {
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const { act } = el.dataset, d = { ...el.dataset };
-  if (act === 'back') { ticket = ''; error = ''; return draw(); }
+  if (act === 'back') { ticket = ''; mode = ''; localStorage.removeItem(TKEY); error = ''; return draw(); }
   if (act === 'reload') { toast('Обновляю…'); return load(); }
   if (act === 'logout') { await call('logout').catch(() => {}); sessionStorage.removeItem(SKEY); data = null; ticket = ''; error = ''; return draw(); }
   if (!CONFIRM[act] || !(await ask(CONFIRM[act](d)))) return;
@@ -216,7 +221,7 @@ document.addEventListener('submit', async (e) => {
   busy = true; error = ''; form.querySelector('.btn').disabled = true;
   try {
     const r = await call(kind === 'login' ? 'login' : 'verify', values);
-    if (kind === 'login') ticket = r.ticket;
+    if (kind === 'login') { ticket = r.ticket; mode = r.mode || 'code'; if (mode === 'link') localStorage.setItem(TKEY, JSON.stringify({ ticket, until: Date.now() + 600e3 })); }
     else { ticket = ''; sessionStorage.setItem(SKEY, r.session); }
   } catch (err) { error = err.message; }
   busy = false;
@@ -231,4 +236,17 @@ document.addEventListener('input', (e) => {
   $('people').innerHTML = peopleRows(data.users.filter((u) => !q || `${nameOf(u.uid)} ${u.email} ${u.name}`.toLowerCase().includes(q)));
 });
 window.addEventListener('hashchange', () => { draw(); window.scrollTo(0, 0); });
-load();
+
+// Открыта ссылка из письма Firebase (?oobCode=…&mode=signIn): завершаем вход билетом, сохранённым в этом браузере.
+async function finishLink() {
+  const oobCode = new URLSearchParams(location.search).get('oobCode');
+  if (!oobCode) return false;
+  history.replaceState(null, '', location.pathname + location.hash);
+  const saved = JSON.parse(localStorage.getItem(TKEY) || 'null');
+  localStorage.removeItem(TKEY);
+  if (!saved || saved.until < Date.now()) { error = 'Ссылку нужно открыть в том же браузере, где вводили пароль, и не позже 10 минут. Войдите заново.'; draw(); return true; }
+  try { const r = await call('verify', { ticket: saved.ticket, oobCode }); sessionStorage.setItem(SKEY, r.session); ticket = ''; mode = ''; error = ''; await load(); }
+  catch (err) { error = err.message; draw(); }
+  return true;
+}
+finishLink().then((handled) => { if (!handled) load(); });
