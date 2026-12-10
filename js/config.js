@@ -8,7 +8,7 @@
 
 export const CONFIG = {
   appName: 'WishMe',
-  version: '1.16',
+  version: '1.17',
 
   firebase: {
     apiKey: 'AIzaSyCpgDOwZmFeZD1qAb27-KddUI_ozUZu3Lc',

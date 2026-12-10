@@ -115,7 +115,9 @@ export function createApi(store, auth, cfg) {
     removeLink: (from, to) => store.remove(`links/${from}_${to}`),
 
     // ---------- Желания ----------
-    watchWishes: (owner, cb) => store.watchCol(`${P(owner)}/wishes`, [], cb),
+    // Скрытые администратором желания не показываем нигде, но сообщаем их id: отметки друзей на них не удаляются.
+    watchWishes: (owner, cb) => store.watchCol(`${P(owner)}/wishes`, [], (list, meta) =>
+      cb(list.filter((w) => w.status !== 'hidden'), { ...meta, hidden: list.filter((w) => w.status === 'hidden').map((w) => w.id) })),
     // Желание хранится в двух частях: сам документ (с лёгким превью thumb) и полное фото
     // в people/{owner}/images/{id}. Так списки и лента не тянут тяжёлые картинки.
     // data.image: строка — записать фото; '' — убрать; undefined — не трогать.

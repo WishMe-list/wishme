@@ -280,7 +280,7 @@ function syncPeople() {
   for (const u of want) {
     if (peopleSubs.has(u)) continue;
     peopleSubs.set(u, [
-      api.watchWishes(u, (w, meta) => { S.wishes[u] = w; markFresh(u, 'w', meta); sweepClaims(u); render(); }),
+      api.watchWishes(u, (w, meta) => { S.wishes[u] = w; hiddenWishes[u] = meta?.hidden || []; markFresh(u, 'w', meta); sweepClaims(u); render(); }),
       api.watchClaims(u, (c, meta) => { S.claims[u] = c; markFresh(u, 'c', meta); sweepClaims(u); render(); }),
       api.watchAddress(u, (a) => { S.addr[u] = a || {}; render(); }),
       api.watchThanks(u, (t) => { S.thanks[u] = t; render(); }),
@@ -294,6 +294,7 @@ function syncPeople() {
 // Чистим только по полным данным с сервера: из кэша или при ошибке список желаний может быть неполным.
 // Отметка «куплено» остаётся как история, пока желание не удалено.
 const fresh = {};
+const hiddenWishes = {};
 const sweeping = new Set();
 function markFresh(u, k, meta) { (fresh[u] ||= {})[k] = !meta?.fromCache && !meta?.error; }
 // ---- Уборка подарков. Сервера нет (тариф Spark), поэтому каждый участник убирает то, что может удалить сам.
@@ -319,7 +320,7 @@ function sweepClaims(u) {
   const f = fresh[u];
   if (!f?.w || !f?.c || !visible(u) || !S.wishes[u] || !S.claims[u]) return;
   for (const c of S.claims[u]) {
-    if (c.by !== uid() || c.kind === 'own') continue;   // «свой подарок» не привязан к желанию: убирает только сам даритель
+    if (c.by !== uid() || c.kind === 'own' || hiddenWishes[u]?.includes(c.wishId)) continue;   // «свой подарок» не привязан к желанию: убирает только сам даритель
     const w = S.wishes[u].find((x) => x.id === c.wishId);
     // «Передумал(а)» нужно только чтобы остальные узнали; через 30 дней убираем.
     const stale = !w || (w.status === 'received' && !(c.kind === 'lock' && c.status === 'bought'))
@@ -1324,7 +1325,7 @@ function settingsLook() {
     <p class="muted small">Тёмная тема — по умолчанию. Выбор запоминается на этом устройстве.</p></div>`;
 }
 function settingsAbout() {
-  return `<div class="card pad center">${brand(true)}<p class="muted small" style="margin:12px 0 0">Версия ${esc(CONFIG.version)}<br>Разработчик: Дрейк</p></div>`;
+  return `<div class="card pad center">${brand(true)}<p class="muted small" style="margin:12px 0 0">Версия ${esc(CONFIG.version)}<br>Разработчик: Дрейк</p><p class="muted small" style="margin:12px 0 0">Чтобы помогать пользователям, администратор может видеть имя, почту, желания и отметки о подарках. Адреса и коды получения ему не видны.</p></div>`;
 }
 
 // Строка про push (когда приложение закрыто): только настоящий режим и если в config.js задан ключ.
