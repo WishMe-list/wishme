@@ -53,7 +53,15 @@ export async function createFirebaseBackend(cfg, { emulator = false } = {}) {
     signInGoogle: () => authM.signInWithPopup(auth, new authM.GoogleAuthProvider()),
     resetPassword: (email) => authM.sendPasswordResetEmail(auth, email),
     signOut: () => authM.signOut(auth),
-    getIdToken: () => auth.currentUser.getIdToken()
+    getIdToken: (force = false) => auth.currentUser.getIdToken(force),
+    hasPassword: () => (auth.currentUser?.providerData || []).some((p) => p.providerId === 'password'),
+    // Повторное подтверждение входа перед удалением аккаунта (сервер требует свежий вход).
+    async reauth(password) {
+      const u = auth.currentUser;
+      if (password) await authM.reauthenticateWithCredential(u, authM.EmailAuthProvider.credential(u.email, password));
+      else await authM.reauthenticateWithPopup(u, new authM.GoogleAuthProvider());
+      await u.getIdToken(true);
+    }
   };
   return { store, auth: authApi };
 }

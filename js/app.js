@@ -770,7 +770,7 @@ function viewAuth() {
       <div class="center" style="padding:10px 0 4px"><span class="muted small">или</span></div>
       <button class="btn alt block" data-act="google">Войти через Google</button>
       ${m === 'signin' ? `<div class="center" style="padding:12px 0 0"><a href="#" data-act="authMode" data-m="reset">Забыли пароль?</a></div>` : ''}`}
-    </div>${guideLink}</main>`;
+    </div>${guideLink}<p class="center muted small" style="margin:16px 0 0">${m === 'signup' ? 'Регистрируясь, вы соглашаетесь с ' : ''}<a href="privacy.html">${m === 'signup' ? 'политикой конфиденциальности' : 'Политика конфиденциальности'}</a></p></main>`;
 }
 
 function viewNoGroup() {
@@ -1329,7 +1329,11 @@ function settingsLook() {
     <p class="muted small">Тёмная тема — по умолчанию. Выбор запоминается на этом устройстве.</p></div>`;
 }
 function settingsAbout() {
-  return `<div class="card pad center">${brand(true)}<p class="muted small" style="margin:12px 0 0">Версия ${esc(CONFIG.version)}<br>Разработчик: Дрейк</p><p class="muted small" style="margin:12px 0 0">Чтобы помогать пользователям, администратор может видеть имя, почту, желания и отметки о подарках. Адреса и коды получения ему не видны.</p></div>`;
+  return `<div class="card pad center">${brand(true)}<p class="muted small" style="margin:12px 0 0">Версия ${esc(CONFIG.version)}<br>Разработчик: Дрейк</p><p class="muted small" style="margin:12px 0 0">Чтобы помогать пользователям, администратор может видеть имя, почту, желания и отметки о подарках. Адреса и коды получения ему не видны.</p>
+    <p class="small" style="margin:12px 0 0"><a href="privacy.html">Политика конфиденциальности</a></p></div>
+    <div class="card pad"><h2 style="font-size:17px;margin:0 0 6px">Удалить аккаунт</h2><p class="muted small">Удалятся аккаунт, профиль, желания и фото, адреса, уведомления, ваши отметки о подарках и участие в группах.
+    Если вы единственный администратор группы, права перейдут участнику, который вступил раньше всех. Отменить удаление нельзя.</p>
+    <div class="btns"><button class="btn danger" data-act="deleteAccount">Удалить аккаунт и данные</button></div></div>`;
 }
 
 // Строка про push (когда приложение закрыто): только настоящий режим и если в config.js задан ключ.
@@ -1436,6 +1440,23 @@ const acts = {
   async demoReset() { if (await ask('Сбросить все демо-данные?')) { demoMod.resetDemo(); auth.signOut(); location.href = location.pathname + location.search; } },
   authMode(el) { S.authMode = el.dataset.m; S.error = ''; render(true); },
   async google() { try { await auth.signInGoogle(); } catch (e) { S.error = errText(e); toast(S.error); } },
+  async deleteAccount() {
+    if (demoMod) { toast('В демо аккаунт не удаляется — нажмите «Сбросить демо»'); return; }
+    if (!await ask('Удалить аккаунт и все ваши данные в WishMe? Отменить это нельзя.', 'Удалить навсегда')) return;
+    try {
+      if (auth.hasPassword()) {
+        const pw = await askPassword('Для удаления введите пароль от WishMe.', 'Удалить навсегда');
+        if (!pw) return;
+        await auth.reauth(pw);
+      } else await auth.reauth();
+      toast('Удаляем данные…');
+      try { await disablePush(api, uid(), CONFIG.push); } catch { /* подписку уберёт и сервер */ }
+      await api.deleteAccount();
+      await auth.signOut().catch(() => {});
+      location.hash = '';
+      toast('Аккаунт и данные удалены');
+    } catch (e) { toast(errText(e)); }
+  },
   async signout() { try { await disablePush(api, uid(), CONFIG.push); } catch { /* не мешаем выходу */ } await auth.signOut(); location.hash = ''; },
   async createGroup() {
     const gn = val('gname'), cn = $('cname') ? val('cname') : (S.me?.name || '');
@@ -1727,6 +1748,23 @@ function ask(text, okLabel = 'Да') {
     document.body.appendChild(bg);
     release = trapFocus(bg, () => done(false));   // Tab не уходит за окно, Esc = «Отмена», фокус возвращается назад
     bg.querySelector('.btn').focus();
+  });
+}
+// Окно с паролем (для подтверждения важных действий). Возвращает пароль или null.
+function askPassword(text, okLabel = 'Подтвердить') {
+  return new Promise((resolve) => {
+    const bg = document.createElement('div');
+    bg.className = 'modal-bg';
+    bg.innerHTML = `<form class="modal card pad" role="dialog" aria-modal="true" aria-labelledby="pw_t"><p id="pw_t">${esc(text)}</p>
+      <label class="lbl" for="pw_in">Пароль</label><input id="pw_in" type="password" autocomplete="current-password" required>
+      <div class="btns"><button class="btn danger" type="submit">${esc(okLabel)}</button><button class="btn alt" type="button" data-r="0">Отмена</button></div></form>`;
+    let release = () => {};
+    const done = (v) => { release(); bg.remove(); resolve(v); };
+    bg.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); done(bg.querySelector('#pw_in').value || null); });
+    bg.addEventListener('click', (e) => { if (e.target.closest('[data-r="0"]') || e.target === bg) done(null); });
+    document.body.appendChild(bg);
+    release = trapFocus(bg, () => done(null));
+    bg.querySelector('#pw_in').focus();
   });
 }
 async function run(fn, okMsg) {

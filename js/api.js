@@ -228,6 +228,18 @@ export function createApi(store, auth, cfg) {
       api.ping({ type: 'thanks', giver: gift.from, id: gift.id });
     },
 
+    // ---------- Удаление аккаунта (на сервере, push-server/lib/account.js) ----------
+    async deleteAccount() {
+      if (!cfg.push?.url) throw new Error('Сервер недоступен, попробуйте позже');
+      const r = await fetch(cfg.push.url.replace(/\/$/, '') + '/account', {
+        method: 'POST', headers: { Authorization: `Bearer ${await auth.getIdToken(true)}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'delete' })
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'Не удалось удалить аккаунт');
+      return j;
+    },
+
     // ---------- Превью ссылки ----------
     async preview(url) {
       if (store.mode === 'demo') {
