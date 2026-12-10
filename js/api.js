@@ -121,7 +121,7 @@ export function createApi(store, auth, cfg) {
     // data.image: строка — записать фото; '' — убрать; undefined — не трогать.
     async saveWish(owner, id, data) {
       const clean = {};
-      for (const k of ['title', 'url', 'note', 'price', 'shop', 'thumb']) if (data[k]) clean[k] = data[k];
+      for (const k of ['title', 'url', 'note', 'price', 'shop', 'thumb', 'ny']) if (data[k]) clean[k] = data[k];
       clean.status = data.status || 'active';
       clean.updatedAt = now();
       const wid = id || 'w' + randomId(14);
@@ -195,6 +195,8 @@ export function createApi(store, auth, cfg) {
       api.ping({ type: 'gift', id, stage: 'created' });
     },
     async giftReady(id) { await store.update(`gifts/${id}`, { status: 'ready', readyAt: now() }); api.ping({ type: 'gift', id, stage: 'ready' }); },
+    // Отмена «Готов получить»: код (если уже приложен) стирается, даритель пришлёт новый после повторного «Готов».
+    async giftUnready(id) { await store.update(`gifts/${id}`, { status: 'sent', unreadyAt: now(), codeImage: '' }); api.ping({ type: 'gift', id, stage: 'unready' }); },
     async giftCode(id, img) { await store.update(`gifts/${id}`, { codeImage: img, codeAt: now() }); api.ping({ type: 'gift', id, stage: 'code' }); },
     // Получено: код получения больше не нужен — затираем его, чтобы он не хранился в базе.
     async giftDone(id) { await store.update(`gifts/${id}`, { status: 'done', doneAt: now(), codeImage: '' }); api.ping({ type: 'gift', id, stage: 'done' }); },

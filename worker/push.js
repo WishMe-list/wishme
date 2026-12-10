@@ -118,13 +118,15 @@ export async function resolveEvent(env, token, me, ev) {
   switch (ev.type) {
     case 'gift': {
       if (!idOk(ev.id)) return null;
-      const g = await fsTok(`gifts/${ev.id}`, ['from', 'to', 'status', 'wishTitle', 'codeAt']);
+      const g = await fsTok(`gifts/${ev.id}`, ['from', 'to', 'status', 'wishTitle', 'codeAt', 'readyAt', 'unreadyAt']);
       if (!g) return null;
       const url = './#/alerts', tag = `g:${ev.id}`;
       if (ev.stage === 'created' && g.from === me && g.status === 'sent')
         return { to: [g.to], tag: `${tag}:c`, msg: { title: '🎁 Тебе приготовили подарок!', body: `От ${await nameOf(env, me)}. Откройте WishMe, чтобы получить`, url } };
       if (ev.stage === 'ready' && g.to === me && g.status === 'ready')
-        return { to: [g.from], tag: `${tag}:r`, msg: { title: '📦 Получатель готов принять подарок', body: `${await nameOf(env, me)} ждёт код получения`, url } };
+        return { to: [g.from], tag: `${tag}:r:${g.readyAt || 0}`, msg: { title: '📦 Получатель готов принять подарок', body: `${await nameOf(env, me)} ждёт код получения`, url } };
+      if (ev.stage === 'unready' && g.to === me && g.status === 'sent' && g.unreadyAt)
+        return { to: [g.from], tag: `${tag}:u:${g.unreadyAt}`, msg: { title: '⏸ Получатель пока не может забрать', body: `${await nameOf(env, me)} отменил(а) готовность. Код пока не нужен`, url } };
       if (ev.stage === 'code' && g.from === me && g.status === 'ready' && g.codeAt)
         return { to: [g.to], tag: `${tag}:k:${g.codeAt}`, msg: { title: '📦 Подарок готов к получению', body: 'Код получения уже в приложении', url } };
       if (ev.stage === 'done' && g.to === me && g.status === 'done')

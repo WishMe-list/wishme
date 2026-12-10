@@ -85,12 +85,28 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /people/{owner} {
 
+      // Другие сервисы: до 10 пар «название — адрес». Циклов в правилах нет, поэтому проверяем по одной.
+      function extraItem(items, i) {
+        return items.size() <= i || (items[i] is map
+          && items[i].keys().hasOnly(['name', 'address'])
+          && strMin(items[i].name, 1, 40)
+          && strMin(items[i].address, 1, 200));
+      }
+      function extraOk(items) {
+        return items is list && items.size() <= 10
+          && extraItem(items, 0) && extraItem(items, 1) && extraItem(items, 2) && extraItem(items, 3) && extraItem(items, 4)
+          && extraItem(items, 5) && extraItem(items, 6) && extraItem(items, 7) && extraItem(items, 8) && extraItem(items, 9);
+      }
+
       match /addresses/{doc} {
         allow read: if canSee(owner);
         allow create, update: if authed() && me() == owner && doc == 'main'
-          && request.resource.data.keys().hasOnly(['ozon', 'wb'])
+          && request.resource.data.keys().hasOnly(['ozon', 'wb', 'ozon2', 'wb2', 'extra'])
           && optStr(request.resource.data, 'ozon', 200)
-          && optStr(request.resource.data, 'wb', 200);
+          && optStr(request.resource.data, 'wb', 200)
+          && optStr(request.resource.data, 'ozon2', 200)
+          && optStr(request.resource.data, 'wb2', 200)
+          && extraOk(request.resource.data.get('extra', []));
         allow delete: if authed() && me() == owner;
       }
 
@@ -125,7 +141,8 @@ service cloud.firestore {
       match /wishes/{wid} {
         allow read: if canSee(owner);
         allow create, update: if authed() && me() == owner
-          && request.resource.data.keys().hasOnly(['title', 'url', 'note', 'image', 'thumb', 'price', 'shop', 'status', 'createdAt', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['title', 'url', 'note', 'image', 'thumb', 'price', 'shop', 'status', 'createdAt', 'updatedAt', 'ny'])
+          && (!('ny' in request.resource.data) || request.resource.data.ny is int)   // «Под ёлку»: год, на который просят
           && strMin(request.resource.data.title, 1, 120)
           && optStr(request.resource.data, 'url', 800)
           && optStr(request.resource.data, 'note', 600)
@@ -255,6 +272,10 @@ service cloud.firestore {
             || ( resource.data.status == 'ready' && request.resource.data.status == 'done'
                  && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneAt', 'codeImage'])
                  && (!('codeImage' in request.resource.data) || request.resource.data.codeImage == '') )
+            // Получатель передумал или нажал случайно (ready -> sent): приложенный код стирается.
+            || ( resource.data.status == 'ready' && request.resource.data.status == 'sent'
+                 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'unreadyAt', 'codeImage'])
+                 && request.resource.data.get('codeImage', '') == '' )
             // Другой сайт или «лично в руки»: кода получения нет, получатель сразу подтверждает (sent -> done).
             || ( resource.data.status == 'sent' && request.resource.data.status == 'done'
                  && resource.data.shop in ['other', 'hand']

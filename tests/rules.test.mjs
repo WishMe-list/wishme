@@ -328,6 +328,9 @@ describe('Адреса пунктов выдачи', () => {
     await assertFails(getDoc(doc(as(U.igor), p)));
     await assertFails(setDoc(doc(as(U.misha), p), { ozon: 'Подмена' }));
     await assertSucceeds(setDoc(doc(as(U.masha), p), { ozon: 'Новый адрес', wb: 'WB 5' }));
+    await assertSucceeds(setDoc(doc(as(U.masha), p), { ozon: 'А', ozon2: 'Б', extra: [{ name: 'Читай-город', address: 'Ленина 5' }] }));
+    await assertFails(setDoc(doc(as(U.masha), p), { extra: [{ name: '', address: 'Ленина 5' }] }));
+    await assertFails(setDoc(doc(as(U.masha), p), { extra: Array(11).fill({ name: 'x', address: 'y' }) }));
   });
 });
 
@@ -456,6 +459,13 @@ describe('Подарки на пункт выдачи', () => {
     await seed({ ...gift(), status: 'ready' });
     await assertSucceeds(updateDoc(doc(as(U.masha), gp('g1')), { status: 'done', doneAt: 5 }));
     await assertFails(updateDoc(doc(as(U.masha), gp('g1')), { status: 'sent' }));
+  });
+  test('отменить готовность может только получатель, код при этом стирается', async () => {
+    await seed({ ...gift(), status: 'ready', codeImage: 'data:image/jpeg;base64,AAA', codeAt: 3 });
+    await assertFails(updateDoc(doc(as(U.misha), gp('g1')), { status: 'sent', unreadyAt: 4, codeImage: '' }));
+    await assertFails(updateDoc(doc(as(U.masha), gp('g1')), { status: 'sent', unreadyAt: 4 }));
+    await assertSucceeds(updateDoc(doc(as(U.masha), gp('g1')), { status: 'sent', unreadyAt: 4, codeImage: '' }));
+    await assertSucceeds(updateDoc(doc(as(U.masha), gp('g1')), { status: 'ready', readyAt: 6 }));
   });
   test('при «получено» код получения затирается; подменить его нельзя', async () => {
     await seed({ ...gift(), status: 'ready', codeImage: 'data:image/jpeg;base64,AAA', codeAt: 3 });

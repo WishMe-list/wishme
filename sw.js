@@ -1,6 +1,6 @@
 // Сервис-воркер: хранит оболочку приложения, чтобы оно открывалось быстро и ставилось
 // на главный экран. Данные (Firebase) он не трогает.
-const CACHE = 'yawish-shell-v18';
+const CACHE = 'yawish-shell-v20';
 
 // Push от сервера (FCM, сообщение только с data): title, body, url, tag. Если приложение открыто и на экране,
 // пользователь и так увидит событие внутри приложения, поэтому системное уведомление не показываем.
@@ -25,7 +25,7 @@ self.addEventListener('notificationclick', (e) => {
     return self.clients.openWindow(url);
   }));
 });
-const SHELL = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/api.js', 'js/cropper.js', 'js/util.js', 'js/config.js', 'js/theme.js', 'js/push.js', 'js/guide.js', 'icons/logo.webp',
+const SHELL = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/api.js', 'js/cropper.js', 'js/util.js', 'js/config.js', 'js/theme.js', 'js/push.js', 'js/guide.js', 'icons/logo.webp', 'icons/splash.gif',
   'js/store-demo.js', 'js/store-firebase.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

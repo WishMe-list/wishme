@@ -48,6 +48,23 @@ const errText = (e) => ({
 }[e?.code] || e?.message || 'Что-то пошло не так') + (e?.code === 'permission-denied' && e?.where ? ' (' + e.where + ')' : '');
 
 // ---------------------------------------------------------------- загрузка
+// Заставка с анимацией (index.html): держим, пока анимация не проиграет один раз, даже если данные пришли быстрее.
+const splashPlayed = new Promise((res) => {
+  const img = document.querySelector('#splash img');
+  if (!img || img.complete) return res();
+  img.addEventListener('load', res, { once: true }); img.addEventListener('error', res, { once: true });
+  setTimeout(res, 2500);
+}).then(() => new Promise((res) => setTimeout(res, 1600)));
+let splashGone = false;
+function hideSplash(now = false) {
+  if (splashGone) return;
+  splashGone = true;
+  (now ? Promise.resolve() : splashPlayed).then(() => {
+    const el = splash; if (!el) return;
+    el.classList.add('off'); setTimeout(() => el.remove(), 350);
+  });
+}
+
 async function boot() {
   const demo = !CONFIG.firebase || new URLSearchParams(location.search).has('demo');
   try {
@@ -60,6 +77,7 @@ async function boot() {
       ({ store, auth } = await m.createFirebaseBackend(CONFIG.firebase, { emulator: CONFIG.emulator }));
     }
   } catch (e) {
+    hideSplash(true);
     $app.innerHTML = `<div class="center"><h2>Не удалось запустить</h2><p class="muted">${esc(e.message)}</p></div>`; return;
   }
   api = createApi(store, auth, CONFIG);
@@ -357,8 +375,12 @@ window.addEventListener('hashchange', () => render(true));
 
 function draw(force) {
   const r = route();
-  // Один раз, при первом открытии ленты, показываем инструкцию.
-  if (S.state === 'app' && r.name === 'feed' && !guideSeen()) { location.hash = '#/guide'; return; }
+  // Один раз, при первом открытии ленты, показываем инструкцию. Отмечаем «показана» сразу: иначе «назад»
+  // (кнопка сверху или жест телефона) возвращает в ленту, а та снова открывает инструкцию.
+  if (S.state === 'app' && r.name === 'feed' && !guideSeen()) {
+    try { localStorage.setItem(GUIDE_SEEN, '1'); } catch { /* ok */ }
+    location.hash = '#/guide'; return;
+  }
   const screen = S.state === 'app' || r.name === 'guide' ? r.name : S.state;
   const key = [S.state, S.authMode, screen, r.a, r.b].join('|');
   if (!force && key === lastKey && FORMS.has(screen)) return;
@@ -371,7 +393,9 @@ function draw(force) {
   else if (S.state === 'nogroup') html = viewNoGroup();
   else if (S.state === 'pending') html = viewPending();
   else html = viewApp(r);
+  syncFestive();
   patch($app, demoBar() + html, same);
+  if (S.state !== 'loading') hideSplash();
   if (!same) {
     window.scrollTo(0, 0);
     // Новый экран: переводим фокус на его начало, чтобы скринридер объявил новую страницу, а Tab шёл с её начала.
@@ -440,11 +464,13 @@ function currentEvents() {
   for (const l of S.linksFrom) if (l.status === 'active') ev.push([`la:${l.to}:${l.createdAt}`, `${nameOf(l.to)} принял(а) обмен желаниями`]);
   for (const q of allRequests()) ev.push([`rq:${q.gid}:${q.id}:${q.createdAt}`, `${q.name} хочет вступить в «${gnameOf(q.gid)}»`]);
   for (const g of S.giftsTo) {
-    if (g.status === 'sent') ev.push([`gs:${g.id}`, `🎁 ${nameOf(g.from)} прислал(а) вам подарок «${g.wishTitle}»`]);
-    if (g.status === 'ready' && g.codeImage) ev.push([`gc:${g.id}`, `🎁 ${nameOf(g.from)} прислал(а) код получения «${g.wishTitle}»`]);
+    if (g.status === 'sent' && !g.unreadyAt) ev.push([`gs:${g.id}`, `🎁 ${nameOf(g.from)} прислал(а) вам подарок «${g.wishTitle}»`]);
+    if (g.status === 'ready' && g.codeImage) ev.push([`gc:${g.id}:${g.codeAt || 0}`, `🎁 ${nameOf(g.from)} прислал(а) код получения «${g.wishTitle}»`]);
   }
   for (const g of S.giftsFrom) {
-    if (g.status !== 'sent') ev.push([`gr:${g.id}`, `${nameOf(g.to)} готов(а) получить «${g.wishTitle}»: приложите код`]);
+    if (g.status === 'ready' && !g.codeImage) ev.push([`gr:${g.id}:${g.readyAt || 0}`, `${nameOf(g.to)} готов(а) получить «${g.wishTitle}»: приложите код`]);
+    if (g.status === 'sent' && g.unreadyAt) ev.push([`gu:${g.id}:${g.unreadyAt}`, `${nameOf(g.to)} пока не может забрать «${g.wishTitle}»`]);
+    if (g.status === 'done' && isThanked(g)) ev.push([`th:${g.id}`, `❤️ ${nameOf(g.to)} сказал(а) спасибо за «${g.wishTitle}»`]);
     if (g.status === 'done') ev.push([`gd:${g.id}`, `🎉 ${nameOf(g.to)} получил(а) ваш подарок «${g.wishTitle}»`]);
   }
   for (const e of poolOutEvents()) ev.push([e.id, `🤝 ${nameOf(e.by)} передумал(а) скидываться на «${e.w.title}»`]);
@@ -541,7 +567,31 @@ const ICON = {
   settings: '<circle cx="24" cy="16" r="8"/><path d="M8 42v-1a12 12 0 0 1 12-12h8a12 12 0 0 1 12 12v1Z"/><circle class="ac" cx="24" cy="36" r="2.6"/>'
 };
 // Логотип: подарок с сердцем и искрами + «WishMe».
-const brand = (xl = false) => `<span class="brand${xl ? ' xl' : ''}"><svg viewBox="0 0 56 48" aria-hidden="true"><g transform="rotate(-7 24 30)"><rect x="5" y="20" width="36" height="8" rx="3"/><path d="M9 28v10a4 4 0 0 0 4 4h24a4 4 0 0 0 4-4V28"/><path d="M23 20c-7 0-10-9-5-9 4 0 5 5 5 9 0-4 1-9 5-9 5 0 2 9-5 9Z"/><path d="M23 38l-5.3-5.4a3.2 3.2 0 0 1 5.3-3.3 3.2 3.2 0 0 1 5.3 3.3Z" fill="#fcc05c" stroke="none"/></g><path d="M44 10l3-7M48 17l6-3" stroke="#fcc05c"/></svg><b>Wish<i>Me</i></b></span>`;
+// Новогодний сезон: оформление с 10 декабря по 14 января, пометка «Под ёлку» — только до 1 января.
+const festive = (t = TODAY()) => (t.getMonth() === 11 && t.getDate() >= 10) || (t.getMonth() === 0 && t.getDate() <= 14);
+const treeOpen = (t = TODAY()) => t.getMonth() === 11 && t.getDate() >= 10;
+// В w.ny лежит год, на который просили: на следующий декабрь старая пометка не всплывёт.
+const underTree = (w) => treeOpen() && w.status !== 'received' && w.ny === TODAY().getFullYear();
+const treeTag = (w) => (underTree(w) ? '<span class="treetag">🎄 Под ёлку</span>' : '');
+// Шапка Санты на логотипе (вместо бантика) в сезон.
+const HAT = '<path d="M12 20C14 6 29 2 38 11L33 20Z" fill="#d64b4b" stroke="none"/><rect x="10" y="17" width="27" height="6" rx="3" fill="#fff" stroke="none"/><circle cx="39" cy="12" r="4" fill="#fff" stroke="none"/>';
+const BOW = '<path d="M23 20c-7 0-10-9-5-9 4 0 5 5 5 9 0-4 1-9 5-9 5 0 2 9-5 9Z"/>';
+// Редкий снег поверх страницы: нажатиям не мешает, при «уменьшить движение» скрыт стилями.
+function syncFestive() {
+  const on = festive();
+  document.documentElement.classList.toggle('festive', on);
+  let box = $('snow');
+  if (!on) { box?.remove(); return; }
+  if (box) return;
+  box = document.createElement('div'); box.id = 'snow'; box.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 18; i++) {
+    const s = document.createElement('i'), size = 3 + Math.random() * 3, dur = 9 + Math.random() * 9;
+    s.style.cssText = `left:${Math.round((i + Math.random()) * 100 / 18)}%;width:${size}px;height:${size}px;opacity:${(0.35 + Math.random() * 0.4).toFixed(2)};animation-duration:${dur}s;animation-delay:-${Math.random() * dur}s`;
+    box.appendChild(s);
+  }
+  document.body.appendChild(box);
+}
+const brand = (xl = false) => `<span class="brand${xl ? ' xl' : ''}"><svg viewBox="0 0 56 48" aria-hidden="true"><g transform="rotate(-7 24 30)"><rect x="5" y="20" width="36" height="8" rx="3"/><path d="M9 28v10a4 4 0 0 0 4 4h24a4 4 0 0 0 4-4V28"/>${festive() ? HAT : BOW}<path d="M23 38l-5.3-5.4a3.2 3.2 0 0 1 5.3-3.3 3.2 3.2 0 0 1 5.3 3.3Z" fill="#fcc05c" stroke="none"/></g><path d="M44 10l3-7M48 17l6-3" stroke="#fcc05c"/></svg><b>Wish<i>Me</i></b></span>`;
 
 // ---------------------------------------------------------------- общие кусочки
 const okColor = (c) => (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#999');
@@ -607,6 +657,8 @@ function poolBlock(owner, w) {
   const p = poolInfo(owner, w);
   const my = (S.claims[owner] || []).find((c) => c.id === `${w.id}__${uid()}`);
   const mine = my?.status === 'pool';
+  const lock = lockOf(owner, w.id);
+  const closed = lock && lock.by !== uid() && !mine;   // подарок уже занят: присоединиться нельзя
   if (!p.list.length && !mine) return '';
   const d = `data-o="${esc(owner)}" data-w="${esc(w.id)}"`;
   const pct = p.target ? Math.min(100, Math.round((p.sum / p.target) * 100)) : 0;
@@ -622,7 +674,7 @@ function poolBlock(owner, w) {
       <label for="p_amount">Сколько готов(а) вложить</label>
       <div class="row"><input id="p_amount" data-money type="text" inputmode="numeric" autocomplete="off" maxlength="20" placeholder="${p.left ? esc(fmtPrice(p.left)) : '500 ₽'}" value="${esc(fmtPrice(my.amount || ''))}" class="grow"><button class="btn sm" data-act="poolAmount" ${d}>${my.amount ? 'Изменить' : 'Вложить'}</button></div>
       <div class="btns"><button class="btn sm alt" data-act="poolLeave" ${d}>Передумал(а) скидываться</button></div>`;
-  } else mineUi = '<p class="muted small" style="margin-bottom:0">Хотите присоединиться? Нажмите «Скидываемся» выше и назовите свою сумму.</p>';
+  } else if (!closed) mineUi = '<p class="muted small" style="margin-bottom:0">Хотите присоединиться? Нажмите «Скидываемся» выше и назовите свою сумму.</p>';
   return `<div class="card pad pool"><h3>🤝 Скидываемся</h3>${head}<div class="prows">${rows}</div>${mineUi}
     <p class="muted small" style="margin-bottom:0">${esc(S.dir[owner]?.name || 'Владелец')} этого не видит.</p></div>`;
 }
@@ -672,8 +724,8 @@ function giftChip(owner, w) {
 function wishCard(owner, w, withOwner) {
   const m = S.dir[owner];
   const mine = owner === uid();
-  return `<a class="card card-link tile ${w.status === 'received' ? 'dim' : ''}" href="#/wish/${esc(owner)}/${esc(w.id)}">
-    <div class="pic">${wishImg(w)}${withOwner ? `<span class="owner">${avatar(m)}<span>${esc(m?.name || '')}</span></span>` : ''}</div>
+  return `<a class="card card-link tile ${w.status === 'received' || (!mine && lockOf(owner, w.id) && lockOf(owner, w.id).by !== uid()) ? 'dim' : ''}" href="#/wish/${esc(owner)}/${esc(w.id)}">
+    <div class="pic">${wishImg(w)}${treeTag(w)}${withOwner ? `<span class="owner">${avatar(m)}<span>${esc(m?.name || '')}</span></span>` : ''}</div>
     <div class="tb"><h3>${esc(w.title)}</h3>
       <div class="meta">${w.price ? `<span class="price">${esc(w.price)}</span>` : '<span></span>'}${w.shop ? `<span class="muted">${esc(shopLabel(w.shop))}</span>` : ''}</div>
       ${w.status === 'received' ? '<div class="chips"><span class="chip ok">получено</span></div>' : ''}
@@ -686,7 +738,7 @@ function reminder() {
   const m = S.me, a = S.myAddr || {};
   const todo = [];
   if (!m.avatar && !m.photo) todo.push('аватар');
-  if (!a.ozon && !a.wb) todo.push('адреса пунктов выдачи Ozon и Wildberries');
+  if (!hasAddr(a)) todo.push('адреса пунктов выдачи Ozon и Wildberries');
   if (!todo.length) return '';
   return `<div class="hint">👋 Не забудьте добавить: ${todo.join(' и ')}. Без этого близким сложнее отправить вам подарок.
     <div class="btns"><a class="btn sm" href="#/settings/pickup">Добавить</a><button class="btn sm alt" data-act="snooze">Напомнить позже</button></div></div>`;
@@ -752,8 +804,24 @@ function badgeCount() {
   n += S.giftsFrom.filter((g) => (g.status === 'ready' && !g.codeImage) || (g.status === 'done' && (isThanked(g) || !isHidden(g.id)))).length;
   n += S.giftsTo.filter((g) => g.status === 'done' && !isThanked(g) && !isHidden(g.id)).length;
   n += holidayEvents().filter((e) => e.kind === 'bd' && e.n <= 1).length + poolOutEvents().filter((e) => !isHidden(e.id)).length;
+  n += boughtPending().length;
   return n;
 }
+// Куплено мной, а способ вручения ещё не выбран. Из ленты такое желание пропадает, поэтому напоминаем в «Событиях».
+function boughtPending() {
+  const out = [];
+  for (const u of Object.keys(S.claims)) {
+    if (!visible(u)) continue;
+    for (const c of S.claims[u] || []) {
+      if (c.kind !== 'lock' || c.status !== 'bought' || c.by !== uid()) continue;
+      const w = (S.wishes[u] || []).find((x) => x.id === c.wishId);
+      if (!w || w.status === 'received' || S.giftsFrom.some((g) => g.wishId === w.id && g.to === u) || isHidden(`bg:${u}:${w.id}`)) continue;
+      out.push({ u, w });
+    }
+  }
+  return out;
+}
+const lockOf = (owner, wishId) => (S.claims[owner] || []).find((c) => c.wishId === wishId && c.kind === 'lock');
 
 function viewApp(r) {
   const tabs = [['feed', 'Лента'], ['people', 'Люди'], ['mine', 'Желания'], ['alerts', 'События'], ['settings', 'Профиль']];
@@ -797,13 +865,14 @@ function viewFeed() {
   const items = [];
   for (const u of Object.keys(S.wishes)) {
     if (u === uid() || !inFilter(u)) continue;
-    for (const w of S.wishes[u]) if (w.status !== 'received') items.push({ u, w });
+    // Купленное из ленты убирается у всех друзей (владелец отметок не видит и у себя желание сохраняет).
+    for (const w of S.wishes[u]) if (w.status !== 'received' && lockOf(u, w.id)?.status !== 'bought') items.push({ u, w });
   }
   items.sort((a, b) => (b.w.createdAt || 0) - (a.w.createdAt || 0));
   let list;
   if (items.length) list = `<div class="posts">${items.map(({ u, w }) => feedPost(u, w)).join('')}<div class="endmark">Это все желания 🎈<br><span class="muted small">Новые появятся здесь сами</span></div></div>`;
   else if (!peopleSubs.size) list = emptyBox('🤝', 'Здесь пока пусто', 'Обменяйтесь желаниями с близкими — и их списки появятся в ленте.', '<div class="btns" style="justify-content:center"><a class="btn sm" href="#/people">Найти людей</a></div>');
-  else list = emptyBox('🎈', 'Пока никто ничего не добавил', 'Загляните позже.');
+  else list = emptyBox('🎈', 'Свободных желаний пока нет', 'Новые появятся здесь сами.');
   return reminder() + `<div class="hello"><h2>Привет, ${esc(firstName(S.me?.name) || 'друг')}! 👋</h2><p>Что сегодня подарим?</p></div>
     <a class="btn block" href="#/add" style="margin-bottom:14px">＋ Добавить желание</a>`
     + filterChips() + list;
@@ -813,9 +882,11 @@ function feedPost(owner, w) {
   const m = S.dir[owner];
   const href = `#/wish/${esc(owner)}/${esc(w.id)}`;
   const full = imgCache.get(imgKey(owner, w));
-  return `<article class="card post" data-o="${esc(owner)}" data-w="${esc(w.id)}">
+  const lock = lockOf(owner, w.id);
+  const taken = lock && lock.by !== uid();   // дарит кто-то другой: пост приглушён, кнопок нет
+  return `<article class="card post${taken ? ' taken' : ''}" data-o="${esc(owner)}" data-w="${esc(w.id)}">
     <a class="phead" href="#/person/${esc(owner)}">${avatar(m)}<span class="grow"><b>${esc(m?.name || '')}</b><small class="muted"> хочет</small></span><span class="tm muted small">${esc(ago(w.createdAt))}</span></a>
-    <a class="pimg" href="${href}" aria-label="${esc(w.title)}">${wishImg(w, full)}</a>
+    <a class="pimg" href="${href}" aria-label="${esc(w.title)}${underTree(w) ? ', под ёлку' : ''}">${wishImg(w, full)}${treeTag(w)}</a>
     <div class="pbody">
       <a class="ptitle" href="${href}"><h3>${esc(w.title)}</h3></a>
       <div class="meta">${w.price ? `<span class="price">${esc(w.price)}</span>` : ''}${w.shop ? `<span class="muted">${esc(shopLabel(w.shop))}</span>` : ''}</div>
@@ -833,9 +904,9 @@ function quickBar(owner, w) {
   let third;
   if (!lock) third = `<button class="btn" ${d('lock', 'data-s="will"')}><b>✋</b>Буду дарить</button>`;
   else if (lock.by === uid()) third = `<a class="btn ok" href="#/wish/${esc(owner)}/${esc(w.id)}"><b>✅</b>${lock.status === 'bought' ? 'Куплено' : 'Вы дарите'}</a>`;
-  else third = `<span class="chip pink">Занято: ${esc(nameOf(lock.by))}</span>`;
+  else return '<div class="takennote">Это желание уже дарят</div>';
   return `<div class="actbar"><button class="btn alt ${on('looking')}" aria-pressed="${my?.status === 'looking'}" ${d('claim', 'data-s="looking"')}><b>👀</b>Присматриваюсь</button>
-    <a class="btn alt ${on('pool')}" href="#/wish/${esc(owner)}/${esc(w.id)}" aria-label="Скидываемся: открыть желание и назвать сумму"><b>🤝</b>Скидываемся</a>${third}</div>`;
+    <button class="btn alt ${on('pool')}" ${d('joinPool')} aria-label="Скидываемся: присоединиться и назвать сумму"><b>🤝</b>Скидываемся</button>${third}</div>`;
 }
 // Полное фото подгружаем, когда пост подъезжает к экрану (с запасом в один экран): в ленте оно крупное, превью 360 px было бы мутным.
 let feedIO = null;
@@ -972,15 +1043,18 @@ function viewWish(owner, id) {
     else if (lock.by === uid()) {
       third = lock.status === 'will' ? `<button class="btn ok" ${d('lock', 'data-s="bought"')}><b>✅</b>Уже купил(а)</button>` : `<span class="chip ok" style="align-self:center;text-align:center">Куплено вами</span>`;
       more = `<div class="btns"><button class="btn sm alt" ${d('unlock')}>Снять отметку</button></div>`;
-    } else third = `<span class="chip pink" style="align-self:center;text-align:center">Занято: ${esc(nameOf(lock.by))}</span>`;
-    acts = `<div class="actbar">
+    }
+    const taken = lock && lock.by !== uid();
+    acts = taken
+      ? `<div class="note">Это желание уже дарят, поэтому новые отметки недоступны.</div>${my?.status === 'looking' ? `<div class="btns"><button class="btn sm alt" ${d('claim', 'data-s="looking"')}>Убрать «Присматриваюсь»</button></div>` : ''}`
+      : `<div class="actbar">
       <button class="btn alt ${on('looking')}" aria-pressed="${my?.status === 'looking'}" ${d('claim', 'data-s="looking"')}><b>👀</b>Присматриваюсь</button>
       <button class="btn alt ${on('pool')}" aria-pressed="${my?.status === 'pool'}" ${d('claim', 'data-s="pool"')}><b>🤝</b>Скидываемся</button>${third}</div>${more}
       <p class="muted small">${esc(S.dir[owner]?.name || 'Владелец')} не видит эти отметки.</p>`;
     if (lock?.by === uid()) acts += giftBlock(owner, w, lock);
   }
   const m = S.dir[owner];
-  const body = `<div class="card"><div class="hero">${wishImg(w, imgCache.get(imgKey(owner, w)))}</div><div class="wbody">
+  const body = `<div class="card"><div class="hero">${wishImg(w, imgCache.get(imgKey(owner, w)))}${treeTag(w)}</div><div class="wbody">
     ${mine ? '' : `<a class="owner-row" href="#/person/${esc(owner)}">${avatar(m)}<span><b>${esc(m?.name || '')}</b> <span class="muted">хочет</span></span></a>`}
     <h2 class="wish-title">${esc(w.title)}</h2>
     ${w.price || w.shop ? `<div class="pricepill">${w.price ? esc(w.price) : ''}${w.shop ? `<small>${esc(shopLabel(w.shop))}</small>` : ''}</div>` : ''}
@@ -998,19 +1072,21 @@ const GIFT_WAYS = {
   hand: { name: 'Лично в руки', phrase: 'лично в руки', pickup: false }
 };
 const giftWay = (s) => GIFT_WAYS[s] || GIFT_WAYS.other;
+const hasAddr = (a) => !!(a.ozon || a.wb || a.ozon2 || a.wb2 || a.extra?.length);
 function pickupAddrs(owner) {
   const a = S.addr[owner] || {};
   const addr = (label, v) => v ? `<div class="addr"><span>${label}: ${esc(v)}</span><button class="btn sm alt" data-act="copy" data-t="${esc(v)}">Копировать</button></div>` : '';
-  return addr('Ozon', a.ozon) + addr('Wildberries', a.wb);
+  return addr('Ozon', a.ozon) + addr('Ozon, второй', a.ozon2) + addr('Wildberries', a.wb) + addr('Wildberries, второй', a.wb2)
+    + (a.extra || []).map((x) => addr(esc(x.name), x.address)).join('');
 }
-const giftStatusText = (g) => ({ sent: giftWay(g.shop).pickup ? 'Ждём, пока получатель нажмёт «Готов получить»' : 'Ждём, пока получатель подтвердит, что подарок у него',
+const giftStatusText = (g) => ({ sent: g.unreadyAt ? 'Получатель пока не может забрать: дождитесь «Готов получить»' : giftWay(g.shop).pickup ? 'Ждём, пока получатель нажмёт «Готов получить»' : 'Ждём, пока получатель подтвердит, что подарок у него',
   ready: g.codeImage ? 'Код отправлен ✓' : 'Получатель готов: приложите код во вкладке «События»', done: 'Подарок получен 🎉' }[g.status]);
 function giftBlock(owner, w, lock) {
   const a = S.addr[owner] || {};
   const g = S.giftsFrom.find((x) => x.wishId === w.id && x.to === owner);
-  let h = `<div class="note"><b>Как подарить</b><br>Через Ozon или Wildberries — на пункт выдачи получателя:${pickupAddrs(owner)}
-    ${!a.ozon && !a.wb ? '<div class="muted small">Адреса пока не указаны.</div>' : ''}
-    <div class="muted small" style="margin-top:6px">Если покупаете на другом сайте или дарите лично — адрес и время лучше обсудить с получателем.</div></div>`;
+  let h = `<div class="note"><b>Как подарить</b><br>Адреса получателя:${pickupAddrs(owner)}
+    ${hasAddr(a) ? '' : '<div class="muted small">Адреса пока не указаны.</div>'}
+    <div class="muted small" style="margin-top:6px">Код получения передаётся только для Ozon и Wildberries. Заказываете в другом сервисе — выберите «Другой сайт»; дарите лично — договоритесь о времени с получателем.</div></div>`;
   const d = `data-act="giftCreate" data-o="${esc(owner)}" data-w="${esc(w.id)}"`;
   if (g) {
     const way = giftWay(g.shop);
@@ -1043,6 +1119,7 @@ function viewForm(id) {
     <label for="f_price">Примерная цена</label><input id="f_price" type="text" inputmode="numeric" autocomplete="off" maxlength="20" placeholder="1 500 ₽" value="${esc(fmtPrice(f.price || ''))}">
     <div class="muted small" style="margin-top:4px">Вводите только цифры — знак ₽ добавится сам.</div>
     <label for="f_shop">Магазин</label><select id="f_shop">${[['', 'не указан'], ['ozon', 'Ozon'], ['wb', 'Wildberries'], ['market', 'Яндекс Маркет'], ['other', 'Другой']].map(([k, v]) => `<option value="${k}" ${f.shop === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    ${treeOpen() ? `<label class="treecheck" for="f_ny"><input id="f_ny" type="checkbox" ${f.ny === TODAY().getFullYear() ? 'checked' : ''}><span><b>🎄 Под ёлку</b><small class="muted">Хочу получить это к Новому году</small></span></label>` : ''}
     <span class="lbl" id="l_photo">Фото</span><div id="f_photo" role="group" aria-labelledby="l_photo">${photoPreview(S.form.image ?? old?.thumb)}</div>
     <input id="f_file" type="file" accept="image/*" hidden>
     <div class="btns"><button type="button" class="btn sm alt" data-act="pickPhoto">📷 Выбрать фото или скриншот</button><button type="button" class="btn sm alt" data-act="editPhoto">✂️ Настроить фото</button><button type="button" class="btn sm alt" data-act="clearPhoto">Убрать</button></div>
@@ -1115,12 +1192,16 @@ function viewAlerts() {
         body: `<div class="btns"><a class="btn sm" href="#/person/${esc(u)}">Выбрать способ вручения</a></div>` }) });
     }
   }
+  for (const { u, w } of boughtPending()) {
+    out.push({ cat: 'gifts', html: evRow({ ic: '🛍', title: `Куплено · ${esc(nameOf(u))}`, sub: `«${esc(w.title)}». Осталось выбрать, как вручить`, cls: 'hot',
+      body: `<div class="btns"><a class="btn sm" href="#/wish/${esc(u)}/${esc(w.id)}">Выбрать способ</a><button class="btn sm alt" data-act="hideGift" data-id="bg:${esc(u)}:${esc(w.id)}">Скрыть</button></div>` }) });
+  }
   for (const g of S.giftsFrom) {
     const to = esc(nameOf(g.to)), wt = `«${esc(g.wishTitle)}»`, tm = ago(g.createdAt);
     const btn = (act, label) => `<div class="btns"><button class="btn sm alt" data-act="${act}" data-id="${esc(g.id)}">${label}</button></div>`;
     let r;
     if (g.status === 'sent') r = giftWay(g.shop).pickup
-      ? { ic: '🎁', title: 'Ждём получателя', sub: `${to} ещё не ответил(а) · ${wt}`, body: btn('giftRemove', 'Отменить') }
+      ? { ic: g.unreadyAt ? '⏸' : '🎁', title: g.unreadyAt ? `${to} пока не может забрать` : 'Ждём получателя', sub: g.unreadyAt ? `${wt}. Напомним, когда снова нажмут «Готов получить»` : `${to} ещё не ответил(а) · ${wt}`, body: btn('giftRemove', 'Отменить') }
       : { ic: g.shop === 'hand' ? '🤲' : '📦', title: 'Ждём подтверждения получения', sub: `${to} · ${wt} · ${esc(giftWay(g.shop).phrase)}`, body: btn('giftRemove', 'Отменить') };
     else if (g.status === 'ready' && !g.codeImage) r = { ic: '✅', title: `${to} готов(а) забрать подарок`, sub: `${wt}: приложите скриншот кода получения из приложения ${esc(shopLabel(g.shop))}`, cls: 'hot',
       body: `<input type="file" accept="image/*" hidden data-file="code" data-id="${esc(g.id)}" id="code_${esc(g.id)}"><div class="btns"><button class="btn" data-act="pickCode" data-id="${esc(g.id)}">📷 Приложить код</button></div>` };
@@ -1148,9 +1229,10 @@ function giftToCard(g) {
     body: `${pic}<div class="hint2">Когда подарок окажется у вас — подтвердите, и ${from} увидит, что всё получилось.</div><div class="btns"><button class="btn ok" data-act="giftDone" data-id="${esc(g.id)}">Получил(а) подарок</button></div>` });
   if (g.status === 'sent') return evRow({ ic: '🎁', title: 'Тебе приготовили подарок! 🎁', sub: `${from} · ${wt} на ${shop}`, time, cls: 'gift glow',
     body: `${pic}<div class="hint2">Когда сможете забрать — нажмите, и ${from} пришлёт код.</div><div class="btns"><button class="btn ok" data-act="giftReady" data-id="${esc(g.id)}">Готов получить</button></div>` });
-  if (g.status === 'ready' && !g.codeImage) return evRow({ ic: '⏳', title: 'Ждём код получения', sub: `${wt} от ${from}`, time, cls: 'gift', body: pic });
+  const unready = `<button class="btn sm alt" data-act="giftUnready" data-id="${esc(g.id)}">Отменить готовность</button>`;
+  if (g.status === 'ready' && !g.codeImage) return evRow({ ic: '⏳', title: 'Ждём код получения', sub: `${wt} от ${from}`, time, cls: 'gift', body: `${pic}<div class="btns">${unready}</div>` });
   if (g.status === 'ready') return evRow({ ic: '🎁', title: 'Подарок готов к получению', sub: `${wt} от ${from}. Покажите код в пункте ${shop}`, time, cls: 'gift glow',
-    body: `${pic}${imgSrc(g.codeImage) ? `<img class="codeimg" src="${esc(imgSrc(g.codeImage))}" alt="Код получения">` : ''}<div class="btns"><button class="btn ok" data-act="giftDone" data-id="${esc(g.id)}">Получил(а), спасибо!</button></div>` });
+    body: `${pic}${imgSrc(g.codeImage) ? `<img class="codeimg" src="${esc(imgSrc(g.codeImage))}" alt="Код получения">` : ''}<div class="btns"><button class="btn ok" data-act="giftDone" data-id="${esc(g.id)}">Получил(а), спасибо!</button>${unready}</div>` });
   // Получено: спасибо можно сказать только теперь (и один раз на подарок).
   if (g.status === 'done' && !isThanked(g) && !isHidden(g.id)) return evRow({ ic: '🎉', title: 'Подарок получен!', sub: `${wt} от ${from}. Скажите спасибо ❤️`, time: ago(g.doneAt || g.createdAt), cls: 'gift glow',
     body: `${pic}<div class="btns"><button class="btn" data-act="sayThanks" data-id="${esc(g.id)}">❤️ Сказать спасибо</button><button class="btn sm alt" data-act="hideGift" data-id="${esc(g.id)}">Не сейчас</button></div>` });
@@ -1212,12 +1294,27 @@ function settingsProfile() {
     <div class="err" id="err" role="alert"></div></div>
     <div class="savebar"><button class="btn block" data-act="saveProfile">Сохранить</button></div>`;
 }
+// Одна строка «другого сервиса»: название и адрес.
+const extraRow = (x = {}) => `<div class="xrow">
+  <input class="x_name" type="text" maxlength="40" aria-label="Название сервиса" placeholder="Название, например Читай-город" value="${esc(x.name || '')}">
+  <input class="x_addr" type="text" maxlength="200" aria-label="Адрес" placeholder="Удобный вам адрес" value="${esc(x.address || '')}">
+  <button type="button" class="btn sm alt" data-act="delAddr">Убрать</button></div>`;
+// Второй адрес Ozon/WB: пока пустой — вместо поля кнопка.
+const secondAddr = (id, name, v) => `${v ? '' : `<button type="button" class="btn sm alt addmore" data-act="showAddr" data-t="${id}">＋ Второй адрес ${name}</button>`}
+  <div id="box_${id}"${v ? '' : ' hidden'}><label for="${id}">Второй адрес ${name}</label><input id="${id}" type="text" maxlength="200" value="${esc(v || '')}" placeholder="адрес пункта выдачи"></div>`;
+const MAX_EXTRA = 10;
 function settingsPickup() {
   const a = S.myAddr || {};
   return `<div class="note">Нужны, чтобы вам могли заказать подарок. Видят только те, кто видит ваши желания.</div>
     <div class="card pad">
     <label for="s_ozon" style="margin-top:0">Ближайший Ozon</label><input id="s_ozon" type="text" maxlength="200" value="${esc(a.ozon || '')}" placeholder="адрес пункта выдачи">
+    ${secondAddr('s_ozon2', 'Ozon', a.ozon2)}
     <label for="s_wb">Ближайший Wildberries</label><input id="s_wb" type="text" maxlength="200" value="${esc(a.wb || '')}" placeholder="адрес пункта выдачи">
+    ${secondAddr('s_wb2', 'Wildberries', a.wb2)}
+    </div>
+    <div class="card pad"><h3>Другие сервисы</h3><p class="muted small">По желанию: напишите, что это за сервис, и удобный вам адрес.</p>
+    <div id="xlist">${(a.extra || []).map(extraRow).join('')}</div>
+    <button type="button" class="btn sm alt addmore" data-act="addAddr">＋ Добавить адрес</button>
     <div class="err" id="err" role="alert"></div></div>
     <div class="savebar"><button class="btn block" data-act="savePickup">Сохранить</button></div>`;
 }
@@ -1394,6 +1491,14 @@ const acts = {
     }
     await run(() => api.setClaim(o, w, uid(), cur?.status === s ? null : s));
   },
+  // «Скидываемся» в ленте: одно нажатие — сразу участвуете и попадаете к полю суммы.
+  // Уже участвуете — только переход, повторное нажатие участие не снимает.
+  async joinPool(el) {
+    const { o, w } = el.dataset; const cur = (S.claims[o] || []).find((c) => c.id === `${w}__${uid()}`);
+    if (cur?.status !== 'pool' && (await run(() => api.setClaim(o, w, uid(), 'pool'))) === false) return;
+    location.hash = `#/wish/${o}/${w}`;
+    setTimeout(() => document.querySelector('.card.pool')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 250);
+  },
   async poolAmount(el) {
     const n = moneyNum(val('p_amount')); if (n <= 0) return toast('Введите сумму');
     return run(() => api.setPool(el.dataset.o, el.dataset.w, uid(), { amount: n }), 'Сумма сохранена');
@@ -1410,7 +1515,7 @@ const acts = {
   },
   async lock(el) {
     const { o, w, s } = el.dataset;
-    return run(() => api.takeLock(o, w, uid(), s), s === 'bought' ? 'Отмечено: куплено' : 'Отмечено: вы будете дарить');
+    return run(() => api.takeLock(o, w, uid(), s), s === 'bought' ? 'Куплено. Из ленты желание убрано' : 'Отмечено: вы будете дарить');
   },
   async unlock(el) { await run(() => api.dropLock(el.dataset.o, el.dataset.w), 'Отметка снята'); },
   copy(el) { copyText(el.dataset.t).then((ok) => toast(ok ? 'Скопировано' : 'Не удалось скопировать')); },
@@ -1438,12 +1543,34 @@ const acts = {
     if (!(await ask('Удалить этот план подарка?', 'Удалить'))) return false;
     return run(() => api.removeOwn(o, id), 'План удалён');
   },
+  showAddr(el) { const box = $(`box_${el.dataset.t}`); box.hidden = false; el.remove(); box.querySelector('input').focus(); },
+  addAddr() {
+    const list = $('xlist');
+    if (list.children.length >= MAX_EXTRA) return toast(`Можно добавить не больше ${MAX_EXTRA} адресов`);
+    list.insertAdjacentHTML('beforeend', extraRow());
+    list.lastElementChild.querySelector('input').focus();
+  },
+  delAddr(el) { el.closest('.xrow').remove(); },
   guideDone() {
     try { localStorage.setItem(GUIDE_SEEN, '1'); } catch { /* ok */ }
     location.hash = '#/feed';
   },
   async giftReady(el) { return run(() => api.giftReady(el.dataset.id), 'Дарителю отправлено: вы готовы получить'); },
-  async giftDone(el) { return run(() => api.giftDone(el.dataset.id), 'Приятного пользования! 🎉'); },
+  async giftUnready(el) {
+    const g = S.giftsTo.find((x) => x.id === el.dataset.id);
+    if (!g || g.status !== 'ready') return false;
+    if (g.codeImage && !(await ask('Отменить готовность? Код получения удалится: когда снова сможете забрать, нажмите «Готов получить», и даритель пришлёт новый.'))) return false;
+    return run(() => api.giftUnready(g.id), 'Готовность отменена');
+  },
+  async giftDone(el) {
+    const g = S.giftsTo.find((x) => x.id === el.dataset.id);
+    return run(async () => {
+      await api.giftDone(el.dataset.id);
+      // Подарок по желанию из списка получен: само желание переезжает в «Получено».
+      const w = g?.wishId && (S.wishes[uid()] || []).find((x) => x.id === g.wishId);
+      if (w && w.status !== 'received') await api.setWishStatus(uid(), w.id, 'received');
+    }, 'Приятного пользования! 🎉');
+  },
   async giftRemove(el) { await run(() => api.removeGift(el.dataset.id)); },
   // Спасибо доступно только за полученный подарок (status 'done'): так и в интерфейсе, и в правилах базы.
   async sayThanks(el) {
@@ -1526,7 +1653,14 @@ const acts = {
   },
   async savePickup() {
     try {
-      await api.setAddress(uid(), { ozon: val('s_ozon'), wb: val('s_wb') });
+      const extra = [...document.querySelectorAll('.xrow')]
+        .map((r) => ({ name: r.querySelector('.x_name').value.trim(), address: r.querySelector('.x_addr').value.trim() }))
+        .filter((x) => x.name || x.address);
+      if (extra.some((x) => !x.name || !x.address)) { $('err').textContent = 'У другого сервиса заполните и название, и адрес.'; return; }
+      const next = { ozon: val('s_ozon'), wb: val('s_wb') };
+      for (const [k, id] of [['ozon2', 's_ozon2'], ['wb2', 's_wb2']]) if (val(id)) next[k] = val(id);
+      if (extra.length) next.extra = extra;
+      await api.setAddress(uid(), next);
       toast('Сохранено'); location.hash = '#/settings';
     } catch (e) { $('err').textContent = errText(e); }
   }
@@ -1669,7 +1803,8 @@ document.addEventListener('submit', async (e) => {
       if (f.image !== null && (f.image !== f.orig || old?.image)) { image = f.image; thumb = image ? await makeThumb(image) : ''; }
       await api.saveWish(uid(), old ? old.id : null, {
         title: val('f_title'), note: val('f_note'), price: fmtPrice(val('f_price')), shop: val('f_shop'), url, image, thumb,
-        status: old?.status || 'active'
+        status: old?.status || 'active',
+        ny: $('f_ny')?.checked ? TODAY().getFullYear() : 0
       });
       S.form = null; toast('Сохранено'); location.hash = '#/mine';
     }

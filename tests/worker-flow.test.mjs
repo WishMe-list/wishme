@@ -56,3 +56,17 @@ await notify(env, 'misha', { title: 'x' });
 console.log('6 мёртвая подписка (410) убрана:', JSON.parse(kv.get('u:misha')).subs.length === 1);
 r = await resolveEvent(env, 'tok', 'misha', { type: 'poolout', owner: 'o', wishId: 'w1' });
 console.log('7 «передумал»: получатели', r?.to, '(ожидаем только anna: поздний и без суммы не уведомляются) | текст:', r?.msg.title);
+
+// «Готов получить» → отмена → снова готов: даритель получает оба уведомления, повторное «готов» не считается повтором.
+const ask = (me, stage) => resolveEvent(env, 'tok', me, { type: 'gift', id: 'g2', stage });
+const g2 = (o) => { docs['gifts/g2'] = { from: str('misha'), to: str('masha'), wishTitle: str('Книга'), ...o }; };
+g2({ status: str('ready'), readyAt: num(10) });
+const first = await ask('masha', 'ready');
+g2({ status: str('sent'), readyAt: num(10), unreadyAt: num(20) });
+const cancel = await ask('masha', 'unready');
+const alien = await ask('misha', 'unready');
+g2({ status: str('ready'), readyAt: num(30), unreadyAt: num(20) });
+const again = await ask('masha', 'ready');
+const ok = cancel?.to[0] === 'misha' && alien === null && first.tag !== again.tag && (await ask('masha', 'unready')) === null;
+console.log('8 отмена готовности: дарителю', cancel?.to, '| повторное «готов» с новой меткой:', first.tag !== again.tag);
+if (!ok) { console.error('ОШИБКА: отмена готовности'); process.exit(1); }
