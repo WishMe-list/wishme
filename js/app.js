@@ -1538,12 +1538,25 @@ const acts = {
   async sendLink(el) { return run(() => api.sendLink(uid(), el.dataset.u, commonGroup(el.dataset.u)), 'Запрос отправлен'); },
   async resendLink(el) { return run(() => api.resendLink(uid(), el.dataset.u, commonGroup(el.dataset.u)), 'Запрос отправлен'); },
   async cancelLink(el) { await run(() => api.removeLink(uid(), el.dataset.u), 'Запрос отменён'); },
-  async acceptLink(el) { return run(() => api.acceptLink(el.dataset.u, uid()), 'Теперь вы видите желания друг друга'); },
+  async acceptLink(el) {
+    const u = el.dataset.u;
+    return run(async () => {
+      await api.acceptLink(u, uid());
+      // Встречная запись (например, мой старый отклонённый запрос) больше не нужна: иначе после разрыва обмена
+      // она бы осталась и показывала «Запрос отправлен» без кнопок.
+      if (S.linksFrom.some((l) => l.to === u)) await api.removeLink(uid(), u).catch(() => {});
+    }, 'Теперь вы видите желания друг друга');
+  },
   async declineLink(el) { await run(() => api.declineLink(el.dataset.u, uid()), 'Запрос отклонён'); },
   async removeLink(el) {
     if (!(await ask('Прекратить обмен? Вы перестанете видеть желания друг друга.'))) return;
-    const l = linkWith(el.dataset.u); const x = l.out || l.inn;
-    await run(() => api.removeLink(x.from, x.to), 'Обмен прекращён');
+    // Убираем все записи между двумя людьми в обе стороны: встречная запись (старый запрос или отказ)
+    // иначе осталась бы и не дала бы снова предложить обмен.
+    const u = el.dataset.u;
+    const all = [...S.linksFrom.filter((l) => l.to === u), ...S.linksTo.filter((l) => l.from === u)];
+    await run(async () => {
+      for (const x of all) await api.removeLink(x.from, x.to).catch((e) => { if (x.status === 'active') throw e; });
+    }, 'Обмен прекращён');
   },
 
   async claim(el) {
