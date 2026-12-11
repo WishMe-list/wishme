@@ -52,6 +52,7 @@ function seed() {
   const bd = (off) => { const t = new Date(Date.now() + off * 864e5); return String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
   d['people/u_masha/info/main'] = { birthday: bd(5) };
   d['people/u_misha/info/main'] = { birthday: bd(1) };
+  d['people/u_anna/info/main'] = { birthday: bd(0) };   // у Анны день рождения сегодня: праздничный профиль
   d['people/u_masha/addresses/main'] = { ozon: 'Ozon, Москва, ул. Ленина 1', wb: 'WB, Москва, пр. Мира 10' };
   const w = (owner, id, title, note, emoji, bg, shop = 'ozon', price = '', ago = 0) => {
     d[`people/${owner}/wishes/${id}`] = {

@@ -398,6 +398,7 @@ function draw(force) {
   else if (S.state === 'nogroup') html = viewNoGroup();
   else if (S.state === 'pending') html = viewPending();
   else html = viewApp(r);
+  syncBday(r);
   syncFestive();
   patch($app, demoBar() + html, same);
   if (S.state !== 'loading') hideSplash();
@@ -498,7 +499,7 @@ function checkEvents() {
   setBadge();
   if (!raw) return; // первый запуск на этом устройстве: старое не показываем
   const text = fresh.map(([, t]) => t);
-  if (document.visibilityState === 'visible') toast(text.join('\n'));
+  if (document.visibilityState === 'visible') { toast(text.join('\n')); playSound('trill'); }
   else systemNotify(text);
 }
 function setBadge() {
@@ -573,6 +574,40 @@ const ICON = {
 };
 // Логотип: подарок с сердцем и искрами + «WishMe».
 // Новогодний сезон: оформление с 10 декабря по 14 января, пометка «Под ёлку» — только до 1 января.
+// День рождения сегодня (по дате телефона): профиль становится праздничным, приветствие — поздравлением.
+const mmddOf = (t) => String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+const bdToday = (u) => !!u && S.info[u]?.birthday === mmddOf(TODAY());
+// На чьей странице праздник: чужой профиль (если желания видны) или «Мои желания» в свой день рождения.
+function bdPage(r) {
+  if (S.state !== 'app') return null;
+  if (r.name === 'person' && visible(r.a) && bdToday(r.a)) return r.a;
+  if (r.name === 'mine' && bdToday(uid())) return uid();
+  return null;
+}
+function syncBday(r) {
+  const on = !!bdPage(r);
+  document.documentElement.classList.toggle('bday', on);
+  let box = $('confetti');
+  if (!on) { box?.remove(); return; }
+  if (box) return;
+  box = document.createElement('div'); box.id = 'confetti'; box.setAttribute('aria-hidden', 'true');
+  const colors = ['#fcc05c', '#f5a524', '#a970ff', '#7c4dff', '#ffd98a'];
+  for (let i = 0; i < 22; i++) {
+    const s = document.createElement('i'), dur = 7 + Math.random() * 8;
+    s.style.cssText = `left:${Math.round((i + Math.random()) * 100 / 22)}%;background:${colors[i % colors.length]};animation-duration:${dur}s;animation-delay:-${(Math.random() * dur).toFixed(1)}s;--r:${Math.round(Math.random() * 360)}deg`;
+    box.appendChild(s);
+  }
+  document.body.appendChild(box);
+}
+const CROWN = '<svg class="crown" viewBox="0 0 64 44" aria-hidden="true"><path d="M6 36 3 10l15 12L32 3l14 19 15-12-3 26Z" fill="#fcc05c" stroke="#b97a0e" stroke-width="2.5" stroke-linejoin="round"/><rect x="6" y="35" width="52" height="7" rx="3" fill="#f5a524" stroke="#b97a0e" stroke-width="2.5"/><circle cx="3" cy="10" r="3.5" fill="#ffe7a8"/><circle cx="32" cy="3" r="3.5" fill="#ffe7a8"/><circle cx="61" cy="10" r="3.5" fill="#ffe7a8"/></svg>';
+// Шапка профиля: в день рождения — золотая рамка, корона и поздравление.
+function profileHead(u, m, stats, chips) {
+  const bd = bdToday(u);
+  // Живые огоньки поверх нарисованных свечей торта (картинка — фон карточки, см. .bdcard::after в styles.css)
+  const flames = bd ? '<span class="flames" aria-hidden="true"><i></i><i></i><i></i></span>' : '';
+  return `<div class="card pad row${bd ? ' bdcard' : ''}">${flames}<span class="avwrap">${bd ? CROWN : ''}${avatar(m, true)}</span><div><h2>${esc(m?.name || '')}</h2><div class="muted small">${stats}</div>
+    ${bd ? `<div class="bdline">🎂 ${u === uid() ? 'С днём рождения! Пусть сбудутся все желания' : 'Сегодня день рождения!'}</div>` : ''}<div class="chips" style="margin-top:6px">${chips}</div></div></div>`;
+}
 const festive = (t = TODAY()) => (t.getMonth() === 11 && t.getDate() >= 10) || (t.getMonth() === 0 && t.getDate() <= 14);
 const treeOpen = (t = TODAY()) => t.getMonth() === 11 && t.getDate() >= 10;
 // В w.ny лежит год, на который просили: на следующий декабрь старая пометка не всплывёт.
@@ -583,7 +618,7 @@ const HAT = '<path d="M12 20C14 6 29 2 38 11L33 20Z" fill="#d64b4b" stroke="none
 const BOW = '<path d="M23 20c-7 0-10-9-5-9 4 0 5 5 5 9 0-4 1-9 5-9 5 0 2 9-5 9Z"/>';
 // Редкий снег поверх страницы: нажатиям не мешает, при «уменьшить движение» скрыт стилями.
 function syncFestive() {
-  const on = festive();
+  const on = festive() && !document.documentElement.classList.contains('bday');
   document.documentElement.classList.toggle('festive', on);
   let box = $('snow');
   if (!on) { box?.remove(); return; }
@@ -878,7 +913,7 @@ function viewFeed() {
   if (items.length) list = `<div class="posts">${items.map(({ u, w }) => feedPost(u, w)).join('')}<div class="endmark">Это все желания 🎈<br><span class="muted small">Новые появятся здесь сами</span></div></div>`;
   else if (!peopleSubs.size) list = emptyBox('🤝', 'Здесь пока пусто', 'Обменяйтесь желаниями с близкими — и их списки появятся в ленте.', '<div class="btns" style="justify-content:center"><a class="btn sm" href="#/people">Найти людей</a></div>');
   else list = emptyBox('🎈', 'Свободных желаний пока нет', 'Новые появятся здесь сами.');
-  return reminder() + `<div class="hello"><h2>Привет, ${esc(firstName(S.me?.name) || 'друг')}! 👋</h2><p>Что сегодня подарим?</p></div>
+  return reminder() + `<div class="hello${bdToday(uid()) ? ' bd' : ''}">${bdToday(uid()) ? `<h2><span class="grad">С днём рождения, ${esc(firstName(S.me?.name) || 'друг')}!</span> 🎂</h2><p>Пусть сбудутся все желания ✨</p>` : `<h2>Привет, ${esc(firstName(S.me?.name) || 'друг')}! 👋</h2><p>Что сегодня подарим?</p>`}</div>
     <a class="btn block" href="#/add" style="margin-bottom:14px">＋ Добавить желание</a>`
     + filterChips() + list;
 }
@@ -1008,7 +1043,8 @@ function viewPerson(u) {
   const gifts = S.giftsTo.filter((g) => g.from === u && g.status !== 'done').map(giftToCard).join('');
   const active = ws.filter((w) => w.status !== 'received');
   const done = ws.filter((w) => w.status === 'received');
-  const body = `<div class="card pad row">${avatar(m, true)}<div><h2>${esc(m.name)}</h2><div class="muted small">${active.length} ${plural(active.length, ['желание', 'желания', 'желаний'])}${done.length ? ` · исполнено ${done.length}` : ''}</div><div class="chips" style="margin-top:6px">${heart(u)}${S.info[u]?.birthday ? `<span class="chip">🎂 ${esc(bdText(S.info[u].birthday))}</span>` : ''}</div></div></div>` + ownBlock(u) + gifts +
+  const body = profileHead(u, m, `${active.length} ${plural(active.length, ['желание', 'желания', 'желаний'])}${done.length ? ` · исполнено ${done.length}` : ''}`,
+    heart(u) + (S.info[u]?.birthday && !bdToday(u) ? `<span class="chip">🎂 ${esc(bdText(S.info[u].birthday))}</span>` : '')) + ownBlock(u) + gifts +
     (ws.length ? `<div class="grid">${active.concat(done).map((w) => wishCard(u, w, false)).join('')}</div>` : emptyBox('🎈', 'Пока ничего не добавлено', 'Загляните позже.'));
   return { title: m.name, body };
 }
@@ -1020,7 +1056,9 @@ function viewMine() {
   const seg = `<div class="seg" role="group" aria-label="Показать"><button aria-pressed="${tab === 'active'}" class="${tab === 'active' ? 'on' : ''}" data-act="setMineTab" data-t="active">Активные · ${active.length}</button><button aria-pressed="${tab === 'done'}" class="${tab === 'done' ? 'on' : ''}" data-act="setMineTab" data-t="done">Получено · ${done.length}</button></div>`;
   const empty = tab === 'done' ? emptyBox('📦', 'Пока ничего не получено', 'Когда получите подарок, нажмите «Уже получил(а)» на странице желания.')
     : emptyBox('✨', 'Список пуст', 'Нажмите «+», чтобы добавить первое желание — можно прямо из Ozon или Wildberries через «Поделиться».');
-  return reminder() + `<div class="card pad row">${avatar(S.me, true)}<div><h2>${esc(S.me?.name || '')}</h2><div class="muted small">${active.length} ${plural(active.length, ['желание', 'желания', 'желаний'])} · ${done.length} исполнено</div><div style="margin-top:6px">${heart(uid())}</div></div></div>
+  // В день рождения шапка с поздравлением идёт первой: напоминание не должно закрывать праздничный баннер.
+  const head = profileHead(uid(), S.me, `${active.length} ${plural(active.length, ['желание', 'желания', 'желаний'])} · ${done.length} исполнено`, heart(uid()));
+  return (bdToday(uid()) ? head + reminder() : reminder() + head) + `
     <div class="note">Вы не видите, кто собирается вам что-то подарить. Сюрприз сохранён. 🎁</div>` + seg +
     (shown.length ? `<div class="grid">${shown.map((w) => wishCard(uid(), w, false)).join('')}</div>` : empty);
 }
@@ -1326,7 +1364,8 @@ function settingsPickup() {
 function settingsNotify() { return `<div class="card pad"><div id="notifBox">${notifBox()}</div></div>`; }
 function settingsLook() {
   return `<div class="card pad"><label for="s_theme" style="margin-top:0">Тема оформления</label><select id="s_theme"><option value="dark">Тёмная</option><option value="light">Светлая</option><option value="auto">Как в системе</option></select>
-    <p class="muted small">Тёмная тема — по умолчанию. Выбор запоминается на этом устройстве.</p></div>`;
+    <p class="muted small">Тёмная тема — по умолчанию. Выбор запоминается на этом устройстве.</p>
+    <label class="row" style="gap:10px;margin-top:14px;cursor:pointer"><input type="checkbox" id="s_sound" ${soundOn() ? 'checked' : ''} style="width:auto;margin:0"> Звуки при подарках и событиях</label></div>`;
 }
 function settingsAbout() {
   return `<div class="card pad center">${brand(true)}<p class="muted small" style="margin:12px 0 0">Версия ${esc(CONFIG.version)}<br>Разработчик: Дрейк</p><p class="muted small" style="margin:12px 0 0">Чтобы помогать пользователям, администратор может видеть имя, почту, желания и отметки о подарках. Адреса и коды получения ему не видны.</p>
@@ -1782,8 +1821,40 @@ document.addEventListener('click', (e) => {
   const fx = CELEBRATE[el.dataset.act];
   const rect = fx && el.getBoundingClientRect();
   const res = fn(el);
-  if (fx) Promise.resolve(res).then((ok) => { if (ok) celebrate(el, rect, fx); });
+  const snd = ACT_SOUND[el.dataset.act];
+  if (fx || snd) Promise.resolve(res).then((ok) => { if (!ok) return; if (fx) celebrate(el, rect, fx); if (snd) playSound(snd); });
 });
+
+// ---------------------------------------------------------------- звуки
+// Короткие звуки синтезируются в браузере (Web Audio): файлов нет. Выключаются в «Настройки → Внешний вид».
+const SND_KEY = 'wm-sound';
+const soundOn = () => localStorage.getItem(SND_KEY) !== 'off';
+let actx;
+function audio() {
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch { return null; }
+  return actx;
+}
+// iPhone разрешает звук только после касания: «будим» звук при первом нажатии, чтобы трель событий потом могла играть.
+document.addEventListener('pointerdown', () => { if (soundOn()) audio(); }, { once: true, capture: true });
+function tone(f, t0, d, { type = 'sine', vol = 0.18 } = {}) {
+  const c = audio(); if (!c) return;
+  const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + t0;
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+  o.connect(g).connect(c.destination); o.start(t); o.stop(t + d + 0.02);
+}
+function bell(f, t0, d, vol) { tone(f, t0, d, { vol }); tone(f * 2.01, t0, d * 0.6, { vol: vol * 0.35 }); tone(f * 3, t0, d * 0.35, { vol: vol * 0.15 }); }
+const SOUNDS = {
+  sparkle: () => [659, 830, 988, 1319].forEach((f, i) => tone(f, i * 0.055, 0.35, { type: 'triangle', vol: 0.13 })), // «Буду дарить»
+  musicbox: () => { bell(523, 0, 1.2, 0.12); bell(659, 0, 1.2, 0.1); bell(784, 0, 1.2, 0.1); bell(1047, 0.18, 1.1, 0.1); }, // получено, спасибо
+  trill: () => [1568, 1319, 1760].forEach((f, i) => tone(f, i * 0.07, 0.3, { vol: 0.09 })), // новое событие в открытом приложении
+};
+function playSound(name) {
+  if (!soundOn() || !SOUNDS[name]) return;
+  if ((!actx || actx.state !== 'running') && navigator.userActivation && !navigator.userActivation.hasBeenActive) return; // до первого касания браузер звук не даст
+  try { SOUNDS[name](); } catch { /* звук не обязателен */ }
+}
+const ACT_SOUND = { lock: 'sparkle', giftCreate: 'sparkle', ownGive: 'sparkle', giftDone: 'musicbox', sayThanks: 'musicbox' };
 
 // Небольшой «салют» после важных действий: несколько значков разлетаются от кнопки.
 const CELEBRATE = { sendLink: '✨', acceptLink: '🤝', giftCreate: '🎁', ownGive: '🎁', giftReady: '📦', giftDone: '🎉', sayThanks: '❤️', lock: '✨' };
@@ -1819,6 +1890,7 @@ document.addEventListener('change', async (e) => {
   const t = e.target;
   if (t.dataset?.demoUser !== undefined) { if (t.value) { auth.signInAs(t.value); location.hash = '#/feed'; } else auth.signOut(); return; }
   if (t.id === 's_theme') { window.setThemePref(t.value); return; }
+  if (t.id === 's_sound') { localStorage.setItem(SND_KEY, t.checked ? 'on' : 'off'); if (t.checked) { audio(); playSound('sparkle'); } return; }
   try {
     if (t.id === 'f_file' && t.files[0]) {
       S.form.src = await resizeImage(t.files[0], 2160, 0.92); // оригинал для редактора (в базу не идёт)
