@@ -95,7 +95,7 @@ function claimRows(claims) {
     const title = c.kind === 'own' ? c.title : wishOf(c.parent, c.wishId)?.title;
     const what = c.kind === 'lock' ? (c.status === 'bought' ? 'уже купил(а)' : 'будет дарить')
       : c.kind === 'own' ? 'готовит свой подарок' : c.status === 'pool' ? `скидывается${c.amount ? `: ${c.amount} ₽` : ''}` : 'присматривается';
-    rows.push(`<div class="item"><span class="grow">${person(c.by)} → ${person(c.parent)}<small><b>${esc(title || 'желание удалено')}</b></small></span>${chip(what, c.kind === 'lock' ? 'ok' : '')}</div>`);
+    rows.push(`<div class="item"><span class="grow">${person(c.by)} → ${person(c.parent)}<small><b>${esc(title || 'желание удалено')}</b></small></span>${chip(what, c.kind === 'lock' ? 'ok' : '')}${btn('deleteClaim', 'Снять', { uid: c.parent, id: c.id, t: `${nameOf(c.by)}: ${what} «${title || 'желание удалено'}»` })}</div>`);
   }
   return rows;
 }
@@ -190,6 +190,7 @@ const CONFIRM = {
   removeMember: () => 'Убрать человека из группы?',
   wishStatus: (d) => (d.s === 'hidden' ? 'Скрыть желание? Его перестанут видеть все, в том числе владелец.' : 'Вернуть желание?'),
   deleteGift: (d) => `Удалить подарок «${d.t}»? Вернуть его будет нельзя.`,
+  deleteClaim: (d) => `Снять отметку? ${d.t}. Человеку придётся отметить заново, если он передумает.`,
   resetPassword: (d) => `Отправить письмо для сброса пароля на ${d.t}?`
 };
 document.addEventListener('click', async (e) => {
