@@ -79,6 +79,7 @@ async function boot() {
   api = createApi(store, auth, CONFIG);
   captureShare();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !demo) navigator.serviceWorker.register('sw.js').catch(() => {});
+  { const from = sessionStorage.getItem('wm-upd-from'); if (from) { sessionStorage.removeItem('wm-upd-from'); setTimeout(() => toast(from === CONFIG.version ? `У вас последняя версия: ${CONFIG.version}` : `Приложение обновлено: версия ${CONFIG.version}`), 600); } }
   auth.onChange(onUser);
 }
 
@@ -1319,6 +1320,8 @@ function settingsMenu() {
       ${mrow('#/guide', '❓', 'Как это работает', 'Коротко, с картинками')}
       ${mrow('#/settings/about', 'ℹ️', 'О приложении', 'Версия ' + esc(CONFIG.version))}
     </nav>
+    <button class="btn alt block" data-act="forceUpdate">🔄 Обновить приложение</button>
+    <p class="muted small center" style="margin:6px 0 0">Если у вас не появляются новые функции. Версия ${esc(CONFIG.version)}</p>
     <button class="btn alt block logout" data-act="signout">Выйти из аккаунта</button>`;
 }
 function settingsProfile() {
@@ -1661,6 +1664,21 @@ const acts = {
   hideGift(el) { const l = hiddenGifts(); if (!l.includes(el.dataset.id)) l.push(el.dataset.id); try { localStorage.setItem(HID_KEY, JSON.stringify(l.slice(-200))); } catch { /* ok */ } render(true); },
   pickCode(el) { $(`code_${el.dataset.id}`)?.click(); },
 
+  // Принудительное обновление: свежие файлы с сайта мимо всех кэшей, затем перезагрузка.
+  // Регистрацию сервис-воркера не удаляем: на ней держится подписка на уведомления.
+  async forceUpdate(el) {
+    el.disabled = true; el.textContent = 'Обновляю…';
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      await reg?.update().catch(() => {});
+      if (window.caches) await Promise.all((await caches.keys()).map((k) => caches.delete(k)));
+      const files = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/api.js', 'js/cropper.js', 'js/util.js', 'js/config.js', 'js/theme.js', 'js/push.js', 'js/guide.js', 'js/store-firebase.js', 'manifest.webmanifest', 'sw.js'];
+      await Promise.all(files.map((f) => fetch(f, { cache: 'reload' }).catch(() => {})));
+      reg?.waiting?.postMessage?.('skipWaiting');
+    } catch { /* перезагрузимся в любом случае */ }
+    sessionStorage.setItem('wm-upd-from', CONFIG.version);
+    location.reload();
+  },
   async approve(el) { const g = el.dataset.g, q = (S.gs[g]?.requests || []).find((x) => x.id === el.dataset.u); if (q) await run(() => api.approve(g, q), `${q.name} добавлен(а) в группу`); },
   async deny(el) { await run(() => api.deny(el.dataset.g, el.dataset.u), 'Заявка отклонена'); },
   async newInvite(el) { if (await ask('Старый код и ссылка перестанут работать. Создать новый?')) await run(() => api.newInvite(el.dataset.g, uid()), 'Новый код создан'); },

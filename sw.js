@@ -1,6 +1,6 @@
 // Сервис-воркер: хранит оболочку приложения, чтобы оно открывалось быстро и ставилось
 // на главный экран. Данные (Firebase) он не трогает.
-const CACHE = 'yawish-shell-f3d0b3bce6'; // при сборке заменяется отпечатком содержимого (build.mjs)
+const CACHE = 'yawish-shell-5b75130a19'; // при сборке заменяется отпечатком содержимого (build.mjs)
 
 // Push от сервера (FCM, сообщение только с data): title, body, url, tag. Если приложение открыто и на экране,
 // пользователь и так увидит событие внутри приложения, поэтому системное уведомление не показываем.
@@ -40,7 +40,8 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || url.origin !== location.origin) return;
   // Сначала сеть (чтобы обновления приходили сразу), при отсутствии сети — кэш.
   e.respondWith(
-    fetch(req).then((res) => {
+    // Мимо HTTP-кэша браузера (с проверкой по ETag — это дёшево), чтобы обновления не застревали на 10 минут и дольше.
+    fetch(req.mode === 'navigate' ? new Request(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : new Request(req, { cache: 'no-cache' })).then((res) => {
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
       return res;
