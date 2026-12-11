@@ -68,6 +68,7 @@ export function createApi(store, auth, cfg) {
       await api.setGroupIds(uid, [...ids, gid]);
       await store.remove(`${G(gid)}/requests/${uid}`).catch(() => {});
       await store.set(`${G(gid)}/requests/${uid}`, { ...profileOf(profile, uid), status: 'pending', code: code.trim(), createdAt: now() });
+      api.ping({ type: 'join', gid });               // администраторам — уведомление о заявке
       return gid;
     },
     watchRequest: (gid, uid, cb) => store.watchDoc(`${G(gid)}/requests/${uid}`, cb),
@@ -75,6 +76,7 @@ export function createApi(store, auth, cfg) {
     async approve(gid, req) {
       await store.update(`${G(gid)}/requests/${req.id}`, { status: 'approved' });
       await store.set(M(gid, req.id), { ...profileOf(req, req.id), role: 'member', joinedAt: now() });
+      api.ping({ type: 'join', gid, uid: req.id, stage: 'approved' });
     },
     deny: (gid, uid) => store.update(`${G(gid)}/requests/${uid}`, { status: 'denied' }),
     cancelRequest: (gid, uid) => store.remove(`${G(gid)}/requests/${uid}`),
