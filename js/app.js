@@ -43,7 +43,7 @@ const errText = (e) => ({
   'auth/user-not-found': 'Неверная почта или пароль', 'auth/email-already-in-use': 'Эта почта уже зарегистрирована — попробуйте войти',
   'auth/weak-password': 'Пароль слишком простой (минимум 8 символов)', 'auth/invalid-email': 'Проверьте адрес почты',
   'auth/too-many-requests': 'Слишком много попыток. Подождите немного', 'auth/popup-closed-by-user': 'Окно входа закрыто',
-  'auth/network-request-failed': 'Нет связи с интернетом', 'bad-code': 'Код приглашения не найден — проверьте, что скопировали его целиком',
+  'auth/network-request-failed': 'Нет связи с сервером входа. Проверьте связь: wishme-list.github.io/wishme/check.html', 'bad-code': 'Код приглашения не найден — проверьте, что скопировали его целиком',
   'permission-denied': 'Нет доступа к этому действию', 'already-exists': 'Уже занято кем-то другим'
 }[e?.code] || e?.message || 'Что-то пошло не так') + (e?.code === 'permission-denied' && e?.where ? ' (' + e.where + ')' : '');
 
