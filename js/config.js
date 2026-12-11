@@ -46,12 +46,14 @@ export const CONFIG = {
   emulator: false
 };
 
-// Свой сервер в России (server/): nginx пересылает /fs, /idt, /st в Google, а /api — на сервер уведомлений.
-// Режим включается сам, когда сайт открыт не с github.io и не локально: тогда все запросы идут на тот же адрес,
-// откуда открыт сайт, и до зарубежных сервисов браузер не обращается.
-export const SELF_HOSTED = typeof location !== 'undefined' && !/(^|\.)github\.io$|^localhost$|^127\./.test(location.hostname);
+// Свой сервер в России (server/, сейчас Yandex Cloud): nginx пересылает /fs, /idt, /st в Google, /api — сервер уведомлений.
+// Сайт на github.io и сам сервер ходят за входом, базой, уведомлениями и превью только через него —
+// зарубежные googleapis.com и vercel.app браузеру больше не нужны. Локально (localhost) — напрямую, как раньше.
+export const SERVER = '51.250.85.144';
+const local = typeof location !== 'undefined' && /^localhost$|^127\./.test(location.hostname);
+export const SELF_HOSTED = !local;
 if (SELF_HOSTED) {
-  CONFIG.proxyHost = location.host;
-  CONFIG.push = { url: '/api', vapidKey: 'BLAZPu2g2541I2FeuD9PzQ8f7qE4EUMOHkULIdk9xUxGBfhQ2cYM1dzXQP1sS3_o0U8d65n1XeqoFb9rGBEWrXY' };
-  CONFIG.previewUrl = '/api/preview';
+  CONFIG.proxyHost = SERVER;
+  CONFIG.push = { url: `https://${SERVER}/api`, vapidKey: 'BLAZPu2g2541I2FeuD9PzQ8f7qE4EUMOHkULIdk9xUxGBfhQ2cYM1dzXQP1sS3_o0U8d65n1XeqoFb9rGBEWrXY' };
+  CONFIG.previewUrl = `https://${SERVER}/api/preview`;
 }

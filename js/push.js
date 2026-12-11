@@ -1,6 +1,6 @@
 // Push-уведомления (стандартный Web Push), работают, когда приложение закрыто.
-// Клиент подписывает устройство и отправляет подписку Cloudflare Worker'у (worker/push.js, docs/PUSH.md);
-// Worker же рассылает сообщения. Без config.push.url и vapidKey push выключены: остаются уведомления внутри открытого приложения.
+// Клиент подписывает устройство и отправляет подписку серверу уведомлений (push-server/, worker/push.js, docs/PUSH.md);
+// сервер же рассылает сообщения. Без config.push.url и vapidKey push выключены: остаются уведомления внутри открытого приложения.
 
 export const pushSupported = () =>
   'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -10,7 +10,12 @@ export const pushConfigured = (cfg) => !!(cfg?.url && cfg?.vapidKey);
 
 async function getSub(cfg, create) {
   const reg = await navigator.serviceWorker.ready;
-  const old = await reg.pushManager.getSubscription();
+  let old = await reg.pushManager.getSubscription();
+  // Подписка сделана под другой ключ сервера (сервер сменился) — такие уведомления не дойдут: подписываемся заново.
+  const k = old?.options?.applicationServerKey;
+  if (old && create && k && cfg.vapidKey && btoa(String.fromCharCode(...new Uint8Array(k))) !== btoa(String.fromCharCode(...keyBytes(cfg.vapidKey)))) {
+    await old.unsubscribe().catch(() => {}); old = null;
+  }
   if (old || !create) return old;
   return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(cfg.vapidKey) });
 }

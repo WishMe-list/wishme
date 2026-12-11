@@ -1,15 +1,17 @@
 // Проверка связи с сервисами WishMe (check.html). Каждый адрес — отдельно, с таймаутом,
 // а крупные файлы читаются целиком: в части сетей соединение «замирает» после первых ~16 КБ.
 const KEY = 'AIzaSyCpgDOwZmFeZD1qAb27-KddUI_ozUZu3Lc';
-const OWN = !/(^|\.)github\.io$|^localhost$|^127\./.test(location.hostname);
-// Свой сервер: всё идёт через тот же адрес, что и сайт.
+import { SERVER } from './config.js';
+const OWN = !/^localhost$|^127\./.test(location.hostname);
+const S = `https://${SERVER}/`;
+// Свой сервер: вход, база и уведомления идут через него.
 const OWN_TESTS = [
   ['Сайт', 'js/app.js', { cache: 'no-store' }, true],
   ['Библиотека Firebase', 'js/vendor/firebase/firebase-firestore.js', { cache: 'no-store' }, true],
-  ['Вход и регистрация', `idt/v1/accounts:lookup?key=${KEY}`, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }],
-  ['Продление входа', `st/v1/token?key=${KEY}`, { method: 'POST', body: 'grant_type=refresh_token&refresh_token=x', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }],
-  ['База данных', 'fs/v1/projects/wishme-list/databases/(default)/documents/invites/check', {}],
-  ['Уведомления и превью', 'api/account', {}]
+  ['Вход и регистрация', `${S}idt/v1/accounts:lookup?key=${KEY}`, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }],
+  ['Продление входа', `${S}st/v1/token?key=${KEY}`, { method: 'POST', body: 'grant_type=refresh_token&refresh_token=x', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }],
+  ['База данных', S + 'fs/v1/projects/wishme-list/databases/(default)/documents/invites/check', {}],
+  ['Уведомления и превью', S + 'api/account', {}]
 ];
 const DIRECT_TESTS = [
   ['Сайт (GitHub Pages)', 'js/app.js', { cache: 'no-store' }, true],
