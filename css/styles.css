@@ -479,3 +479,8 @@ main:focus, main:focus-visible { outline: 0; }
 #confetti i { position: absolute; top: -12px; width: 7px; height: 12px; border-radius: 2px; opacity: .8; animation: confall linear infinite; }
 @keyframes confall { from { transform: translateY(0) rotate(var(--r)); } to { transform: translateY(110vh) rotate(calc(var(--r) + 540deg)); } }
 @media (prefers-reduced-motion: reduce) { #confetti { display: none; } .bdcard, .flames i { animation: none; } }
+
+/* «Люди»: аватарка открывает профиль; «Прекратить обмен» — внизу профиля человека */
+.ava-link { display: inline-flex; border-radius: 50%; flex: none; }
+.ava-link:focus-visible { outline: 2px solid var(--accent, #f5a524); outline-offset: 2px; }
+.end-link { justify-content: center; margin: 22px 0 8px; }

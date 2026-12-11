@@ -989,10 +989,10 @@ function viewPeople() {
     const n = (S.wishes[u] || []).filter((w) => w.status !== 'received').length;
     const cnt = open ? `${n} ${plural(n, ['желание', 'желания', 'желаний'])}` : '';
     const groups = m.groups.map(gnameOf).join(', ');
-    return `<div class="card pad person"><div class="row">${avatar(m)}<div class="grow"><b>${esc(m.name)}</b><div class="muted small">${status}${cnt ? ' · ' + cnt : ''}</div>${memberGids().length > 1 ? `<div class="muted small">${esc(groups)}</div>` : ''}</div>
+    const ava = open ? `<a class="ava-link" href="#/person/${esc(u)}" aria-label="Открыть профиль: ${esc(m.name)}">${avatar(m)}</a>` : avatar(m);
+    return `<div class="card pad person"><div class="row">${ava}<div class="grow"><b>${esc(m.name)}</b><div class="muted small">${status}${cnt ? ' · ' + cnt : ''}</div>${memberGids().length > 1 ? `<div class="muted small">${esc(groups)}</div>` : ''}</div>
       ${open ? `<a class="btn sm soft" href="#/person/${esc(u)}">Открыть</a>` : ''}</div>
-      ${open ? '' : `<div class="btns">${act}</div>`}
-      ${open ? `<div class="btns"><button class="btn sm alt" data-act="removeLink" data-u="${esc(u)}">Прекратить обмен</button></div>` : ''}</div>`;
+      ${open ? '' : `<div class="btns">${act}</div>`}</div>`;
   }).join('');
 }
 
@@ -1045,7 +1045,8 @@ function viewPerson(u) {
   const done = ws.filter((w) => w.status === 'received');
   const body = profileHead(u, m, `${active.length} ${plural(active.length, ['желание', 'желания', 'желаний'])}${done.length ? ` · исполнено ${done.length}` : ''}`,
     heart(u) + (S.info[u]?.birthday && !bdToday(u) ? `<span class="chip">🎂 ${esc(bdText(S.info[u].birthday))}</span>` : '')) + ownBlock(u) + gifts +
-    (ws.length ? `<div class="grid">${active.concat(done).map((w) => wishCard(u, w, false)).join('')}</div>` : emptyBox('🎈', 'Пока ничего не добавлено', 'Загляните позже.'));
+    (ws.length ? `<div class="grid">${active.concat(done).map((w) => wishCard(u, w, false)).join('')}</div>` : emptyBox('🎈', 'Пока ничего не добавлено', 'Загляните позже.')) +
+    (linkWith(u).state === 'active' ? `<div class="btns end-link"><button class="btn sm alt" data-act="removeLink" data-u="${esc(u)}">Прекратить обмен</button></div>` : '');
   return { title: m.name, body };
 }
 function viewMine() {
@@ -1554,9 +1555,10 @@ const acts = {
     // иначе осталась бы и не дала бы снова предложить обмен.
     const u = el.dataset.u;
     const all = [...S.linksFrom.filter((l) => l.to === u), ...S.linksTo.filter((l) => l.from === u)];
-    await run(async () => {
+    const ok = await run(async () => {
       for (const x of all) await api.removeLink(x.from, x.to).catch((e) => { if (x.status === 'active') throw e; });
     }, 'Обмен прекращён');
+    if (ok && location.hash.startsWith('#/person/')) location.hash = '#/people'; // профиль после разрыва недоступен
   },
 
   async claim(el) {
