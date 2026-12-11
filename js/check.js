@@ -1,7 +1,17 @@
 // Проверка связи с сервисами WishMe (check.html). Каждый адрес — отдельно, с таймаутом,
 // а крупные файлы читаются целиком: в части сетей соединение «замирает» после первых ~16 КБ.
 const KEY = 'AIzaSyCpgDOwZmFeZD1qAb27-KddUI_ozUZu3Lc';
-const TESTS = [
+const OWN = !/(^|\.)github\.io$|^localhost$|^127\./.test(location.hostname);
+// Свой сервер: всё идёт через тот же адрес, что и сайт.
+const OWN_TESTS = [
+  ['Сайт', 'js/app.js', { cache: 'no-store' }, true],
+  ['Библиотека Firebase', 'js/vendor/firebase/firebase-firestore.js', { cache: 'no-store' }, true],
+  ['Вход и регистрация', `idt/v1/accounts:lookup?key=${KEY}`, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }],
+  ['Продление входа', `st/v1/token?key=${KEY}`, { method: 'POST', body: 'grant_type=refresh_token&refresh_token=x', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }],
+  ['База данных', 'fs/v1/projects/wishme-list/databases/(default)/documents/invites/check', {}],
+  ['Уведомления и превью', 'api/account', {}]
+];
+const DIRECT_TESTS = [
   ['Сайт (GitHub Pages)', 'js/app.js', { cache: 'no-store' }, true],
   ['Библиотека Firebase (gstatic)', 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js', {}, true],
   ['Вход и регистрация (Firebase Auth)', `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${KEY}`, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }],
@@ -10,6 +20,7 @@ const TESTS = [
   ['Вход через Google (firebaseapp)', 'https://wishme-list.firebaseapp.com/__/auth/handler', { mode: 'no-cors' }],
   ['Уведомления и превью (Vercel)', 'https://wishme-push.vercel.app/api/account', {}]
 ];
+const TESTS = OWN ? OWN_TESTS : DIRECT_TESTS;
 const list = document.getElementById('list'), out = document.getElementById('out');
 const results = [];
 

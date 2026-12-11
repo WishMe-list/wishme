@@ -2,13 +2,16 @@
 // заполнен firebase. Весь остальной код работает с тем же интерфейсом, что и демо.
 
 const V = '10.14.1';
-const CDN = (m) => `https://www.gstatic.com/firebasejs/${V}/firebase-${m}.js`;
+// Своя копия SDK (js/vendor/firebase, scripts/vendor-firebase.mjs): gstatic.com открывается не во всех сетях.
+const CDN = (m) => new URL(`./vendor/firebase/firebase-${m}.js`, import.meta.url).href;
 
-export async function createFirebaseBackend(cfg, { emulator = false } = {}) {
+export async function createFirebaseBackend(cfg, { emulator = false, proxyHost = '' } = {}) {
   const [appM, authM, fsM] = await Promise.all([import(CDN('app')), import(CDN('auth')), import(CDN('firestore'))]);
   const app = appM.initializeApp(cfg);
   const auth = authM.getAuth(app);
-  const fs = fsM.getFirestore(app);
+  // Свой сервер: вход и база идут через него (nginx пересылает в Google без задержки ответов).
+  if (proxyHost) { auth.config.apiHost = proxyHost + '/idt'; auth.config.tokenApiHost = proxyHost + '/st'; }
+  const fs = proxyHost ? fsM.initializeFirestore(app, { host: proxyHost + '/fs', ssl: true, experimentalForceLongPolling: true }) : fsM.getFirestore(app);
   if (emulator) {
     authM.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
     fsM.connectFirestoreEmulator(fs, '127.0.0.1', 8080);

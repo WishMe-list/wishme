@@ -70,7 +70,7 @@ async function boot() {
       auth = demoMod.createDemoAuth(new Set());
     } else {
       const m = await import('./store-firebase.js');
-      ({ store, auth } = await m.createFirebaseBackend(CONFIG.firebase, { emulator: CONFIG.emulator }));
+      ({ store, auth } = await m.createFirebaseBackend(CONFIG.firebase, { emulator: CONFIG.emulator, proxyHost: CONFIG.proxyHost }));
     }
   } catch (e) {
     hideSplash(true);
