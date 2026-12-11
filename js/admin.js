@@ -159,8 +159,8 @@ function viewLogin() {
     <button type="button" class="btn block alt" data-act="back">Назад</button></div></div></main>`;
   return `<main><div class="login"><h1 class="center">Админка WishMe</h1>
     <form class="card pad" data-form="${ticket ? 'code' : 'login'}">
-    ${ticket ? `<p class="muted small" style="margin-top:0">Мы отправили код на почту администратора. Он действует 10 минут.</p>
-      <label for="a_code">Код из письма</label><input id="a_code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>`
+    ${ticket ? `<p class="muted small" style="margin-top:0">${mode === 'totp' ? 'Откройте приложение-аутентификатор (Google Authenticator, Яндекс Ключ и т. п.) и введите 6 цифр для WishMe.' : 'Мы отправили код на почту администратора. Он действует 10 минут.'}</p>
+      <label for="a_code">${mode === 'totp' ? 'Код из приложения' : 'Код из письма'}</label><input id="a_code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>`
     : `<label for="a_login" style="margin-top:0">Логин</label><input id="a_login" type="text" autocomplete="username" autocapitalize="none" maxlength="60" required>
       <label for="a_pw">Пароль</label><input id="a_pw" type="password" autocomplete="current-password" maxlength="200" required>`}
     <div class="err" id="err" role="alert">${esc(error)}</div>
