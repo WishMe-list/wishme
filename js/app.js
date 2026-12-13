@@ -1598,6 +1598,10 @@ const acts = {
   },
   async lock(el) {
     const { o, w, s } = el.dataset;
+    if (s === 'will') {
+      const t = (S.wishes[o] || []).find((x) => x.id === w)?.title || 'это желание';
+      if (!(await ask(`Вы будете дарить «${t}»? Остальные увидят, что подарок занят, а ${S.dir[o]?.name || 'владелец'} не сможет удалить это желание. Снять отметку можно в любой момент.`, 'Буду дарить'))) return false;
+    }
     return run(() => api.takeLock(o, w, uid(), s), s === 'bought' ? 'Куплено. Из ленты желание убрано' : 'Отмечено: вы будете дарить');
   },
   async unlock(el) { await run(() => api.dropLock(el.dataset.o, el.dataset.w), 'Отметка снята'); },
@@ -1727,8 +1731,17 @@ const acts = {
     const open = S.giftsTo.filter((g) => g.wishId === id && g.status !== 'done');
     const msg = open.length ? 'Для этого желания уже есть подарок в пути. Если удалить желание, карточка подарка и код получения тоже пропадут. Удалить?' : 'Удалить желание?';
     if (!(await ask(msg))) return;
-    const ok = await run(async () => { await api.deleteWish(uid(), id); for (const g of open) await api.removeGift(g.id); }, 'Удалено');
-    if (ok) location.hash = '#/mine';
+    if (!(await ask('Точно удалить? Вернуть желание будет нельзя.', 'Удалить'))) return;
+    try {
+      await api.deleteWish(uid(), id);
+      for (const g of open) await api.removeGift(g.id);
+    } catch (e) {
+      // Правила базы не дают удалить желание, которое кто-то уже собрался подарить (сюрприз раскрываем только тут).
+      if (e?.code === 'permission-denied') return tell('Это желание сейчас удалить нельзя — похоже, его уже готовят для вас 🎁');
+      return toast(errText(e));
+    }
+    toast('Удалено');
+    location.hash = '#/mine';
   },
   async toggleReceived(el) {
     const w = S.wishes[uid()].find((x) => x.id === el.dataset.id);
@@ -1819,6 +1832,21 @@ function ask(text, okLabel = 'Да') {
     bg.addEventListener('click', (e) => { const b = e.target.closest('[data-r]'); if (b) done(b.dataset.r === '1'); else if (e.target === bg) done(false); });
     document.body.appendChild(bg);
     release = trapFocus(bg, () => done(false));   // Tab не уходит за окно, Esc = «Отмена», фокус возвращается назад
+    bg.querySelector('.btn').focus();
+  });
+}
+// Окно с сообщением и одной кнопкой.
+function tell(text, okLabel = 'Понятно') {
+  return new Promise((resolve) => {
+    const bg = document.createElement('div');
+    bg.className = 'modal-bg';
+    bg.innerHTML = `<div class="modal card pad" role="alertdialog" aria-modal="true" aria-describedby="tell_t"><p id="tell_t">${esc(text)}</p>
+      <div class="btns"><button class="btn" data-r="1">${esc(okLabel)}</button></div></div>`;
+    let release = () => {};
+    const done = () => { release(); bg.remove(); resolve(); };
+    bg.addEventListener('click', (e) => { if (e.target.closest('[data-r]') || e.target === bg) done(); });
+    document.body.appendChild(bg);
+    release = trapFocus(bg, done);
     bg.querySelector('.btn').focus();
   });
 }

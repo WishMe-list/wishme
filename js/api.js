@@ -140,6 +140,11 @@ export function createApi(store, auth, cfg) {
     },
     setWishStatus: (owner, id, status) => store.update(`${P(owner)}/wishes/${id}`, { status, updatedAt: now() }),
     async deleteWish(owner, id) {
+      // В демо правил базы нет: повторяем запрет из firestore.rules (желание занято «Буду дарить»).
+      if (store.mode === 'demo') {
+        const w = await store.get(`${P(owner)}/wishes/${id}`);
+        if (w?.status !== 'received' && await store.exists(`${P(owner)}/claims/${id}__lock`)) throw Object.assign(new Error('locked'), { code: 'permission-denied' });
+      }
       await store.remove(`${P(owner)}/wishes/${id}`);
       await store.remove(`${P(owner)}/images/${id}`).catch(() => {});
     },

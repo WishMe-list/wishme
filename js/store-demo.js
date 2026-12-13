@@ -149,6 +149,8 @@ export function createDemoStore() {
   return {
     mode: 'demo',
     async get(path) { const v = db[path]; return v && readable(path, v) ? clone(v) : null; },
+    // Как exists() в правилах базы: видит документ, даже если читать его нельзя (нужно для запрета удаления желания).
+    async exists(path) { return !!db[path]; },
     async set(path, data) { db[path] = clone(data); persist(); notify(); },
     async update(path, patch) { if (!db[path]) throw new Error('no-document'); db[path] = { ...db[path], ...clone(patch) }; persist(); notify(); },
     async remove(path) { delete db[path]; persist(); notify(); },
