@@ -1630,11 +1630,8 @@ const acts = {
     const pool = inPool(o, w);
     if (s === 'will') {
       const t = (S.wishes[o] || []).find((x) => x.id === w)?.title || 'это желание';
-      const owner = S.dir[o]?.name || 'владелец', mates = poolMates(o, w);
-      const q = pool
-        ? `Вы купите «${t}» и подарите от всех, кто скидывается${mates.length ? ` (${namesList(mates)})` : ''}? Участники получат уведомление, а ${owner} увидит, что подарок от всех вас. Снять отметку можно в любой момент.`
-        : `Вы будете дарить «${t}»? Остальные увидят, что подарок занят, а ${owner} не сможет удалить это желание. Снять отметку можно в любой момент.`;
-      if (!(await ask(q, pool ? 'Куплю от всех' : 'Буду дарить'))) return false;
+      const q = pool ? `Купить «${t}» от всех, кто скидывается?` : `Будете дарить «${t}»?`;
+      if (!(await ask(q, pool ? 'Куплю от всех' : 'Буду дарить', 'Отметку можно снять в любой момент.'))) return false;
     }
     const ok = await run(() => api.takeLock(o, w, uid(), s), s === 'bought' ? 'Куплено. Из ленты желание убрано' : pool ? 'Отмечено: вы покупаете от всех' : 'Отмечено: вы будете дарить');
     if (ok !== false && s === 'will' && pool) api.ping({ type: 'poolbuy', owner: o, wishId: w });
@@ -1862,11 +1859,11 @@ function showErr(msg) {
 }
 
 // Своё окно подтверждения (системный confirm() в некоторых браузерах, например во встроенном, сразу отвечает «Отмена»).
-function ask(text, okLabel = 'Да') {
+function ask(text, okLabel = 'Да', hint = '') {
   return new Promise((resolve) => {
     const bg = document.createElement('div');
     bg.className = 'modal-bg';
-    bg.innerHTML = `<div class="modal card pad" role="alertdialog" aria-modal="true" aria-describedby="ask_t"><p id="ask_t">${esc(text)}</p>
+    bg.innerHTML = `<div class="modal card pad" role="alertdialog" aria-modal="true" aria-describedby="ask_t"><p id="ask_t">${hint ? `<b>${esc(text)}</b><br><span class="muted small">${esc(hint)}</span>` : esc(text)}</p>
       <div class="btns"><button class="btn" data-r="1">${esc(okLabel)}</button><button class="btn alt" data-r="0">Отмена</button></div></div>`;
     let release = () => {};
     const done = (v) => { release(); bg.remove(); resolve(v); };
