@@ -104,7 +104,22 @@ const viewGifts = () => `<h2>Отметки: кто кому что дарит �
 
 const wishRow = (w, withOwner) => `<div class="item"><span class="grow"><b>${esc(w.title)}</b>${withOwner ? `<small>${person(w.parent)}</small>` : ''}
   <small class="muted">${esc([w.price, shop(w.shop), when(w.createdAt)].filter(Boolean).join(' · '))}</small></span>
+  <a class="btn sm alt" href="#w/${esc(w.parent)}/${esc(w.id)}">Изменить</a>
   ${w.status === 'received' ? chip('получено', 'ok') : w.status === 'hidden' ? chip('скрыто', 'warn') + btn('wishStatus', 'Вернуть', { uid: w.parent, wid: w.id, s: 'active' }) : btn('wishStatus', 'Скрыть', { uid: w.parent, wid: w.id, s: 'hidden' })}</div>`;
+// Правка желания: название, описание, цена, ссылка, магазин.
+function viewWishEdit(uid, wid) {
+  const w = data.wishes.find((x) => x.parent === uid && x.id === wid);
+  if (!w) return '<div class="empty">Желание не найдено.</div>';
+  const shops = [['', 'не указан'], ['ozon', 'Ozon'], ['wb', 'Wildberries'], ['market', 'Яндекс Маркет'], ['other', 'Другой']];
+  return `<h2>Изменить желание · ${person(uid)}</h2><form class="card pad" data-form="wish" data-uid="${esc(uid)}" data-wid="${esc(wid)}">
+    <label for="w_title" style="margin-top:0">Название</label><input id="w_title" type="text" maxlength="120" required value="${esc(w.title || '')}">
+    <label for="w_note">Описание</label><textarea id="w_note" maxlength="600">${esc(w.note || '')}</textarea>
+    <label for="w_price">Цена</label><input id="w_price" type="text" maxlength="40" value="${esc(w.price || '')}">
+    <label for="w_url">Ссылка</label><input id="w_url" type="url" maxlength="800" value="${esc(w.url || '')}">
+    <label for="w_shop">Магазин</label><select id="w_shop">${shops.map(([k, v]) => `<option value="${k}" ${(w.shop || '') === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    <p class="muted small">Фото здесь не меняется. Владелец увидит новые данные сразу, запись попадёт в журнал.</p>
+    <div class="btns"><button class="btn">Сохранить</button><a class="btn alt" href="#u/${esc(uid)}">Отмена</a></div></form>`;
+}
 const viewFeed = () => list([...data.wishes].sort((a, b) => b.createdAt - a.createdAt).slice(0, 200).map((w) => wishRow(w, true)), 'Желаний нет');
 
 function viewGroups() {
@@ -188,7 +203,7 @@ function draw() {
   if (!data) { app.innerHTML = `<main><p class="boot">${error ? esc(error) : 'Загрузка…'}</p>${error ? `<div class="center">${btn('reload', 'Повторить')} ${btn('logout', 'Выйти')}</div>` : ''}</main>`; return; }
   const [tab, id] = (location.hash.slice(1) || 'people').split('/');
   const body = tab === 'u' ? viewUser(id) : tab === 'gifts' ? viewGifts() : tab === 'groups' ? viewGroups() : tab === 'feed' ? viewFeed()
-    : tab === 'send' ? notifyForm('all') : tab === 'journal' ? viewJournal() : tab === 'dels' ? viewDeletions() : viewPeople();
+    : tab === 'send' ? notifyForm('all') : tab === 'journal' ? viewJournal() : tab === 'dels' ? viewDeletions() : tab === 'w' ? viewWishEdit(id, location.hash.split('/')[2]) : viewPeople();
   app.innerHTML = `<header class="top"><div class="row"><h1>Админка</h1></div><div class="row">${btn('reload', 'Обновить')}${btn('logout', 'Выйти')}</div></header>
     <main><nav class="tabs-a" aria-label="Разделы">${TABS.map(([k, v]) => `<a href="#${k}" class="${tab === k || (tab === 'u' && k === 'people') ? 'on' : ''}">${v}</a>`).join('')}</nav>${body}</main>`;
 }
@@ -230,6 +245,14 @@ document.addEventListener('submit', async (e) => {
     const uid = form.dataset.uid, title = $('n_title').value.trim(), body = $('n_body').value.trim();
     if (!(await ask(uid === 'all' ? `Отправить уведомление «${title}» всем?` : `Отправить уведомление «${title}»?`, 'Отправить'))) return;
     try { const r = await call('notify', { uid, title, body }); form.reset(); toast(`Доставлено: ${r.sent}`); data = await call('snapshot'); draw(); }
+    catch (err) { toast(err.message); }
+    return;
+  }
+  if (kind === 'wish') {
+    const uid = form.dataset.uid, wid = form.dataset.wid;
+    const v = { uid, wid, title: $('w_title').value, note: $('w_note').value, price: $('w_price').value, url: $('w_url').value, shop: $('w_shop').value };
+    if (!(await ask(`Сохранить изменения в «${v.title.trim()}»?`, 'Сохранить'))) return;
+    try { await call('editWish', v); toast('Сохранено'); data = await call('snapshot'); location.hash = `#u/${uid}`; draw(); }
     catch (err) { toast(err.message); }
     return;
   }

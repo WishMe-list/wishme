@@ -15,7 +15,7 @@ const S = {
   state: 'loading',      // loading | auth | nogroup | pending | app
   user: null, groupIds: [], gs: {}, dir: {}, me: null, filter: 'all',
   linksFrom: [], linksTo: [], wishes: {}, claims: {}, addr: {}, myAddr: null,
-  giftsTo: [], giftsFrom: [], giftsCo: [], thanks: {}, info: {},   // info[uid] — {birthday:'ММ-ДД'}; thanks[uid] — спасибо, которые сказали этому человеку
+  giftsTo: [], giftsFrom: [], giftsCo: [], ginvTo: [], ginvBy: [], thanks: {}, info: {},   // info[uid] — {birthday:'ММ-ДД'}; thanks[uid] — спасибо, которые сказали этому человеку
   authMode: 'signin', form: null, error: '',
   q: '', qp: '', mineTab: 'active', alertTab: 'all'   // поиск в ленте и среди людей; вкладки «Желания» и «События»
 };
@@ -114,7 +114,7 @@ function teardown() {
   sweeping.clear(); migrating.clear(); imgCache.clear(); imgPending.clear();
   Object.values(S.gs).forEach((g) => g.unsubs.forEach((f) => { try { f(); } catch { /* ok */ } }));
   Object.assign(S, { loaded: new Set(), groupIds: [], gs: {}, dir: {}, me: null, filter: 'all', linksFrom: [], linksTo: [], wishes: {}, claims: {}, addr: {},
-    myAddr: null, giftsTo: [], giftsFrom: [], giftsCo: [], thanks: {}, info: {}, form: null, error: '' });
+    myAddr: null, giftsTo: [], giftsFrom: [], giftsCo: [], ginvTo: [], ginvBy: [], thanks: {}, info: {}, form: null, error: '' });
 }
 
 async function onUser(user) {
@@ -141,6 +141,8 @@ function startCommon() {
   on(api.watchGiftsTo(me, (g, meta) => { S.giftsTo = g; S.loaded.add('giftsTo'); giftsFresh.to = !meta?.fromCache && !meta?.error; sweepGifts(); render(); }));
   on(api.watchGiftsFrom(me, (g, meta) => { S.giftsFrom = g; S.loaded.add('giftsFrom'); giftsFresh.from = !meta?.fromCache && !meta?.error; sweepGifts(); render(); }));
   on(api.watchGiftsCo(me, (g) => { S.giftsCo = g; render(); }));
+  on(api.watchGInvitesTo(me, (l) => { S.ginvTo = l; render(); }));
+  on(api.watchGInvitesBy(me, (l) => { S.ginvBy = l; render(); }));
   on(api.watchThanks(me, (t) => { S.thanks[me] = t; render(); }));
   on(api.watchInfo(me, (i) => { S.info[me] = i || {}; render(); }));
   bdSig = '';
@@ -477,6 +479,7 @@ function currentEvents() {
   const ev = [];
   for (const l of S.linksTo) if (l.status === 'pending') ev.push([`l:${l.from}:${l.createdAt}`, `${nameOf(l.from)} хочет обменяться желаниями`]);
   for (const l of S.linksFrom) if (l.status === 'active') ev.push([`la:${l.to}:${l.createdAt}`, `${nameOf(l.to)} принял(а) обмен желаниями`]);
+  for (const i of myGInvites()) ev.push([`gi:${i.id}:${i.createdAt}`, `👥 ${i.byName} приглашает вас в группу «${i.groupName}»`]);
   for (const q of allRequests()) ev.push([`rq:${q.gid}:${q.id}:${q.createdAt}`, `${q.name} хочет вступить в «${gnameOf(q.gid)}»`]);
   for (const g of S.giftsTo) {
     if (g.status === 'sent' && !g.unreadyAt) ev.push([`gs:${g.id}`, `🎁 ${namesList(giversOf(g))} ${g.co?.length ? 'прислали' : 'прислал(а)'} вам подарок «${g.wishTitle}»`]);
@@ -856,8 +859,10 @@ function viewPending() {
 }
 
 // ---------------------------------------------------------------- основное приложение
+// Приглашения в группу мне (кроме групп, где я уже есть или жду одобрения).
+const myGInvites = () => S.ginvTo.filter((i) => !S.groupIds.includes(i.gid));
 function badgeCount() {
-  let n = S.linksTo.filter((l) => l.status === 'pending').length;
+  let n = S.linksTo.filter((l) => l.status === 'pending').length + myGInvites().length;
   n += allRequests().length;
   n += S.giftsTo.filter((g) => g.status === 'sent' || (g.status === 'ready' && g.codeImage)).length;
   n += S.giftsFrom.filter((g) => (g.status === 'ready' && !g.codeImage) || (g.status === 'done' && (isThanked(g) || !isHidden(g.id)))).length;
@@ -884,7 +889,7 @@ const lockOf = (owner, wishId) => (S.claims[owner] || []).find((c) => c.wishId =
 
 function viewApp(r) {
   const tabs = [['feed', 'Лента'], ['people', 'Люди'], ['mine', 'Желания'], ['alerts', 'События'], ['settings', 'Профиль']];
-  const activeTab = { person: 'people', own: 'people', wish: 'feed', add: 'mine', edit: 'mine', guide: 'settings', admin: 'settings', groups: 'settings' }[r.name] || r.name;
+  const activeTab = { person: 'people', own: 'people', wish: 'feed', add: 'mine', edit: 'mine', guide: 'settings', admin: 'settings', groups: 'settings', ginvite: 'settings' }[r.name] || r.name;
   let body, title = NAME, back = false;
   switch (r.name) {
     case 'people': body = viewPeople(); title = 'Люди'; break;
@@ -897,6 +902,7 @@ function viewApp(r) {
     case 'alerts': body = viewAlerts(); title = 'События'; break;
     case 'settings': ({ body, title, back } = viewSettings(r.a)); break;
     case 'admin': body = viewAdmin(r.a); title = 'Администратор'; back = true; break;
+    case 'ginvite': body = viewGInvite(r.a); title = 'Пригласить в группу'; back = true; break;
     case 'guide': body = guideBody({ done: '<button class="btn block" data-act="guideDone">Понятно</button>' }); title = 'Как это работает'; back = true; break;
     case 'groups': body = viewGroups(); title = 'Мои группы'; back = true; break;
     default: body = viewFeed(); title = NAME;
@@ -1244,6 +1250,10 @@ function viewAlerts() {
     out.push({ cat: 'links', html: evRow({ ic: '🤝', title: 'Запрос на обмен', sub: `${esc(nameOf(l.from))} хочет обменяться желаниями`, time: ago(l.createdAt),
       body: `<div class="btns"><button class="btn sm ok" data-act="acceptLink" data-u="${esc(l.from)}">Принять</button><button class="btn sm alt" data-act="declineLink" data-u="${esc(l.from)}">Отклонить</button></div>` }) });
   }
+  for (const i of myGInvites()) {
+    out.push({ cat: 'groups', html: evRow({ ic: '👥', title: 'Приглашение в группу', sub: `${esc(i.byName)} приглашает вас в «${esc(i.groupName)}»${i.admin ? '' : '. Вступление подтвердит администратор'}`, time: ago(i.createdAt), cls: 'hot',
+      body: `<div class="btns"><button class="btn sm ok" data-act="acceptGInvite" data-id="${esc(i.id)}">Вступить</button><button class="btn sm alt" data-act="declineGInvite" data-id="${esc(i.id)}">Отклонить</button></div>` }) });
+  }
   for (const q of allRequests()) {
     out.push({ cat: 'groups', html: evRow({ ic: '👥', title: 'Заявка в группу', sub: `${esc(q.name)} → «${esc(gnameOf(q.gid))}»`, time: ago(q.createdAt),
       body: `<div class="btns"><button class="btn sm ok" data-act="approve" data-g="${esc(q.gid)}" data-u="${esc(q.id)}">Принять</button><button class="btn sm alt" data-act="deny" data-g="${esc(q.gid)}" data-u="${esc(q.id)}">Отклонить</button></div>` }) });
@@ -1452,6 +1462,23 @@ function viewAdmin(gid) {
            <div class="btns"><button class="btn sm danger" data-act="deleteGroup" ${d}>Удалить группу</button></div>`}</div>`;
 }
 
+// Пригласить в группу тех, с кем уже есть обмен желаниями (без кода).
+function viewGInvite(gid) {
+  const g = S.gs[gid];
+  if (!g || g.status !== 'member') return '<div class="empty">Группа не найдена.</div>';
+  const admin = adminGids().includes(gid);
+  const linked = [...new Set([...S.linksFrom.map((l) => l.to), ...S.linksTo.map((l) => l.from)])].filter((u) => S.dir[u] && linkWith(u).state === 'active' && !g.members[u]);
+  const rows = linked.map((u) => {
+    const sent = S.ginvBy.some((i) => i.gid === gid && i.to === u);
+    return `<div class="row" style="margin-top:10px">${avatar(S.dir[u])}<div class="grow"><b>${esc(nameOf(u))}</b></div>${sent
+      ? `<span class="chip ok">Приглашение отправлено</span>`
+      : `<button class="btn sm" data-act="inviteToGroup" data-g="${esc(gid)}" data-u="${esc(u)}">Пригласить</button>`}</div>`;
+  }).join('');
+  return `<div class="card pad"><h3>${esc(gnameOf(gid))}</h3>
+    <p class="muted small">Здесь те, с кем вы уже обменялись желаниями, но кого нет в этой группе. Приглашение придёт им в «События»${admin ? ', и они сразу смогут вступить.' : '. Вступление подтвердит администратор группы.'}</p>
+    ${rows || '<p class="muted small">Все, с кем у вас обмен, уже в этой группе. Остальных можно позвать по коду приглашения.</p>'}</div>`;
+}
+
 // Участники группы (видны всем её участникам), «вы» — первым.
 function memberList(gid) {
   const g = S.gs[gid];
@@ -1473,7 +1500,7 @@ function viewGroups() {
     const n = Object.keys(g.members).length;
     return `<div class="card pad"><div class="row"><div class="grow"><b>${esc(gnameOf(gid))}</b><div class="muted small">${n} ${plural(n, ['участник', 'участника', 'участников'])}${admin ? ' · вы администратор' : ''}</div></div></div>
       ${memberList(gid)}
-      <div class="btns">${admin ? `<a class="btn sm soft" href="#/admin/${esc(gid)}">Управление</a>${(g.group?.adminUids || []).length > 1 ? `<button class="btn sm alt" data-act="leaveGroup" data-g="${esc(gid)}">Выйти из группы</button>` : ''}` :`<button class="btn sm alt" data-act="leaveGroup" data-g="${esc(gid)}">Выйти из группы</button>`}</div></div>`;
+      <div class="btns"><a class="btn sm" href="#/ginvite/${esc(gid)}">👋 Пригласить</a>${admin ? `<a class="btn sm soft" href="#/admin/${esc(gid)}">Управление</a>${(g.group?.adminUids || []).length > 1 ? `<button class="btn sm alt" data-act="leaveGroup" data-g="${esc(gid)}">Выйти из группы</button>` : ''}` :`<button class="btn sm alt" data-act="leaveGroup" data-g="${esc(gid)}">Выйти из группы</button>`}</div></div>`;
   }).join('');
   return `<div class="note">Вы можете состоять в нескольких группах: в ленте будут желания всех, с кем вы обменялись. Группы нужны только чтобы находить людей.</div>${rows}
     <div class="card pad"><h3>Вступить по коду</h3>
@@ -1723,6 +1750,23 @@ const acts = {
   },
   async approve(el) { const g = el.dataset.g, q = (S.gs[g]?.requests || []).find((x) => x.id === el.dataset.u); if (q) await run(() => api.approve(g, q), `${q.name} добавлен(а) в группу`); },
   async deny(el) { await run(() => api.deny(el.dataset.g, el.dataset.u), 'Заявка отклонена'); },
+  async inviteToGroup(el) {
+    const { g: gid, u } = el.dataset;
+    const admin = adminGids().includes(gid);
+    if (!(await ask(`Пригласить в «${gnameOf(gid)}»: ${nameOf(u)}?`, 'Пригласить'))) return false;
+    return run(() => api.inviteToGroup(uid(), gid, u, { admin, groupName: S.gs[gid]?.group?.name || gnameOf(gid), byName: (S.gs[gid]?.members[uid()] || S.me)?.name || 'Участник' }), 'Приглашение отправлено');
+  },
+  async acceptGInvite(el) {
+    const inv = S.ginvTo.find((i) => i.id === el.dataset.id); if (!inv) return false;
+    const ok = await run(() => api.acceptGInvite(uid(), inv, myProfile(S.me?.name || ''), S.groupIds), inv.admin ? `Вы вступили в «${inv.groupName}»` : 'Заявка отправлена администратору');
+    if (ok === false) return false;
+    if (!S.groupIds.includes(inv.gid)) S.groupIds = [...S.groupIds, inv.gid];
+    watchGroupState(inv.gid); render(true);
+  },
+  async declineGInvite(el) {
+    if (!(await ask('Отклонить приглашение в группу?', 'Отклонить'))) return false;
+    return run(() => api.removeGInvite(el.dataset.id), 'Приглашение отклонено');
+  },
   async newInvite(el) { if (await ask('Старый код и ссылка перестанут работать. Создать новый?')) await run(() => api.newInvite(el.dataset.g, uid()), 'Новый код создан'); },
   async deleteGroup(el) {
     const g = el.dataset.g;

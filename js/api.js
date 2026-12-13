@@ -71,6 +71,28 @@ export function createApi(store, auth, cfg) {
       api.ping({ type: 'join', gid });               // администраторам — уведомление о заявке
       return gid;
     },
+    // ---------- Приглашение в группу изнутри приложения (ginvites/{gid}_{uid}) ----------
+    watchGInvitesTo: (me, cb) => store.watchCol('ginvites', [['to', '==', me]], cb),
+    watchGInvitesBy: (me, cb) => store.watchCol('ginvites', [['by', '==', me]], cb),
+    async inviteToGroup(me, gid, to, { admin, groupName, byName }) {
+      const id = `${gid}_${to}`;
+      await store.set(`ginvites/${id}`, { gid, to, by: me, admin, groupName, byName, createdAt: now() });   // повтор = изменение, правила его не пустят
+      api.ping({ type: 'ginvite', id });
+    },
+    removeGInvite: (id) => store.remove(`ginvites/${id}`),
+    // Принять: пригласил админ — сразу становлюсь участником; иначе — заявка админам (как по коду).
+    async acceptGInvite(me, inv, profile, ids) {
+      const gid = inv.gid;
+      await api.setGroupIds(me, [...ids.filter((x) => x !== gid), gid]);
+      if (inv.admin) {
+        await store.set(M(gid, me), { ...profileOf(profile, me), role: 'member', joinedAt: now() });
+      } else {
+        await store.remove(`${G(gid)}/requests/${me}`).catch(() => {});
+        await store.set(`${G(gid)}/requests/${me}`, { ...profileOf(profile, me), status: 'pending', code: 'invite', createdAt: now() });
+        api.ping({ type: 'join', gid });
+      }
+      await store.remove(`ginvites/${inv.id}`).catch(() => {});
+    },
     watchRequest: (gid, uid, cb) => store.watchDoc(`${G(gid)}/requests/${uid}`, cb),
     watchRequests: (gid, cb) => store.watchCol(`${G(gid)}/requests`, [['status', '==', 'pending']], cb),
     async approve(gid, req) {

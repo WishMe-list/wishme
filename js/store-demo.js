@@ -129,6 +129,7 @@ export function createDemoStore() {
       if (s[2] === 'claims') return me !== owner && canSee(owner, me);
       return canSee(owner, me);
     }
+    if (s[0] === 'ginvites') return data.to === me || data.by === me;
     if (s[0] === 'links' || s[0] === 'gifts') return data.from === me || data.to === me || (s[0] === 'gifts' && (data.co || []).includes(me));
     if (s[0] !== 'groups') return false;
     const gid = s[1];
