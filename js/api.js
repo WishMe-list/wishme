@@ -198,17 +198,24 @@ export function createApi(store, auth, cfg) {
     // ---------- Доставка подарка ----------
     watchGiftsTo: (me, cb) => store.watchCol('gifts', [['to', '==', me]], cb),
     watchGiftsFrom: (me, cb) => store.watchCol('gifts', [['from', '==', me]], cb),
-    async createGift(me, to, wish, shop) {
+    // Подарки «от всех», на которые я скидывался(ась), но покупал другой.
+    watchGiftsCo: (me, cb) => store.watchCol('gifts', [['co', 'array-contains', me]], cb),
+    async createGift(me, to, wish, shop, co = []) {
       const id = `g${randomId(14)}`;
-      await store.set(`gifts/${id}`, { from: me, to, wishId: wish.id, wishTitle: wish.title, shop, status: 'sent', createdAt: now() });
+      await store.set(`gifts/${id}`, { from: me, to, wishId: wish.id, wishTitle: wish.title, shop, status: 'sent', createdAt: now(), ...(co.length ? { co: co.slice(0, 20) } : {}) });
       api.ping({ type: 'gift', id, stage: 'created' });
+      if (co.length) api.ping({ type: 'giftco', id, stage: 'created' });
     },
     async giftReady(id) { await store.update(`gifts/${id}`, { status: 'ready', readyAt: now() }); api.ping({ type: 'gift', id, stage: 'ready' }); },
     // Отмена «Готов получить»: код (если уже приложен) стирается, даритель пришлёт новый после повторного «Готов».
     async giftUnready(id) { await store.update(`gifts/${id}`, { status: 'sent', unreadyAt: now(), codeImage: '' }); api.ping({ type: 'gift', id, stage: 'unready' }); },
     async giftCode(id, img) { await store.update(`gifts/${id}`, { codeImage: img, codeAt: now() }); api.ping({ type: 'gift', id, stage: 'code' }); },
     // Получено: код получения больше не нужен — затираем его, чтобы он не хранился в базе.
-    async giftDone(id) { await store.update(`gifts/${id}`, { status: 'done', doneAt: now(), codeImage: '' }); api.ping({ type: 'gift', id, stage: 'done' }); },
+    async giftDone(id, pool) {
+      await store.update(`gifts/${id}`, { status: 'done', doneAt: now(), codeImage: '' });
+      api.ping({ type: 'gift', id, stage: 'done' });
+      if (pool) api.ping({ type: 'giftco', id, stage: 'done' });
+    },
     removeGift: (id) => store.remove(`gifts/${id}`),
 
     // ---------- «Свой подарок» (не из списка желаний) ----------
@@ -230,9 +237,14 @@ export function createApi(store, auth, cfg) {
     },
     // Спасибо живёт у дарителя: people/{даритель}/thanks/{id подарка}. Создать можно один раз и только за полученный подарок.
     watchThanks: (owner, cb) => store.watchCol(`${P(owner)}/thanks`, [], cb),
+    // Подарок «от всех»: спасибо получает каждый участник. Покупателю — последним: по его спасибо приложение
+    // считает подарок поблагодарённым, а повтор после сбоя не споткнётся о уже записанные спасибо участникам.
     async sayThanks(me, gift) {
-      await store.set(`${P(gift.from)}/thanks/${gift.id}`, { from: me, to: gift.from, wishTitle: gift.wishTitle, createdAt: now() });
-      api.ping({ type: 'thanks', giver: gift.from, id: gift.id });
+      const co = Array.isArray(gift.co) ? gift.co : [];
+      const one = (giver) => store.set(`${P(giver)}/thanks/${gift.id}`, { from: me, to: giver, wishTitle: gift.wishTitle, createdAt: now() });
+      for (const giver of co) await one(giver).catch(() => {});
+      await one(gift.from);
+      for (const giver of [gift.from, ...co]) api.ping({ type: 'thanks', giver, id: gift.id });
     },
 
     // ---------- Удаление аккаунта (на сервере, push-server/lib/account.js) ----------

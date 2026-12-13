@@ -15,7 +15,7 @@ const S = {
   state: 'loading',      // loading | auth | nogroup | pending | app
   user: null, groupIds: [], gs: {}, dir: {}, me: null, filter: 'all',
   linksFrom: [], linksTo: [], wishes: {}, claims: {}, addr: {}, myAddr: null,
-  giftsTo: [], giftsFrom: [], thanks: {}, info: {},   // info[uid] — {birthday:'ММ-ДД'}; thanks[uid] — спасибо, которые сказали этому человеку
+  giftsTo: [], giftsFrom: [], giftsCo: [], thanks: {}, info: {},   // info[uid] — {birthday:'ММ-ДД'}; thanks[uid] — спасибо, которые сказали этому человеку
   authMode: 'signin', form: null, error: '',
   q: '', qp: '', mineTab: 'active', alertTab: 'all'   // поиск в ленте и среди людей; вкладки «Желания» и «События»
 };
@@ -114,7 +114,7 @@ function teardown() {
   sweeping.clear(); migrating.clear(); imgCache.clear(); imgPending.clear();
   Object.values(S.gs).forEach((g) => g.unsubs.forEach((f) => { try { f(); } catch { /* ok */ } }));
   Object.assign(S, { loaded: new Set(), groupIds: [], gs: {}, dir: {}, me: null, filter: 'all', linksFrom: [], linksTo: [], wishes: {}, claims: {}, addr: {},
-    myAddr: null, giftsTo: [], giftsFrom: [], thanks: {}, info: {}, form: null, error: '' });
+    myAddr: null, giftsTo: [], giftsFrom: [], giftsCo: [], thanks: {}, info: {}, form: null, error: '' });
 }
 
 async function onUser(user) {
@@ -140,6 +140,7 @@ function startCommon() {
   on(api.watchAddress(me, (a) => { S.myAddr = a || {}; render(); }));
   on(api.watchGiftsTo(me, (g, meta) => { S.giftsTo = g; S.loaded.add('giftsTo'); giftsFresh.to = !meta?.fromCache && !meta?.error; sweepGifts(); render(); }));
   on(api.watchGiftsFrom(me, (g, meta) => { S.giftsFrom = g; S.loaded.add('giftsFrom'); giftsFresh.from = !meta?.fromCache && !meta?.error; sweepGifts(); render(); }));
+  on(api.watchGiftsCo(me, (g) => { S.giftsCo = g; render(); }));
   on(api.watchThanks(me, (t) => { S.thanks[me] = t; render(); }));
   on(api.watchInfo(me, (i) => { S.info[me] = i || {}; render(); }));
   bdSig = '';
@@ -182,6 +183,13 @@ async function startPush(loud) {
 // ---- «Спасибо»: сколько раз человеку сказали, было ли оно за конкретный подарок, какие карточки я скрыл
 const thanksOf = (u) => S.thanks[u] || [];
 const isThanked = (g) => thanksOf(g.from).some((t) => t.id === g.id);
+// Складчина. Подарок «от всех»: дарят покупатель (from) и все, кто скидывался (co).
+const giversOf = (g) => [g.from, ...(Array.isArray(g.co) ? g.co : [])];
+const namesList = (us) => { const n = us.map((u) => nameOf(u)); return n.length < 2 ? n.join('') : `${n.slice(0, -1).join(', ')} и ${n[n.length - 1]}`; };
+const inPool = (owner, wishId, u = uid()) => (S.claims[owner] || []).some((c) => c.id === `${wishId}__${u}` && c.status === 'pool');
+const poolMates = (owner, wishId) => (S.claims[owner] || []).filter((c) => c.wishId === wishId && c.kind === 'claim' && c.status === 'pool' && c.by !== uid()).map((c) => c.by);
+// Покупает ли «замок» участник складчины (тогда подарок от всех).
+const poolBuyer = (owner, wishId) => { const l = (S.claims[owner] || []).find((c) => c.wishId === wishId && c.kind === 'lock'); return l && inPool(owner, wishId, l.by) ? l : null; };
 const HID_KEY = 'wishme-hidden-gifts';
 const hiddenGifts = () => { try { return JSON.parse(localStorage.getItem(HID_KEY) || '[]'); } catch { return []; } };
 const isHidden = (id) => hiddenGifts().includes(id);
@@ -471,7 +479,7 @@ function currentEvents() {
   for (const l of S.linksFrom) if (l.status === 'active') ev.push([`la:${l.to}:${l.createdAt}`, `${nameOf(l.to)} принял(а) обмен желаниями`]);
   for (const q of allRequests()) ev.push([`rq:${q.gid}:${q.id}:${q.createdAt}`, `${q.name} хочет вступить в «${gnameOf(q.gid)}»`]);
   for (const g of S.giftsTo) {
-    if (g.status === 'sent' && !g.unreadyAt) ev.push([`gs:${g.id}`, `🎁 ${nameOf(g.from)} прислал(а) вам подарок «${g.wishTitle}»`]);
+    if (g.status === 'sent' && !g.unreadyAt) ev.push([`gs:${g.id}`, `🎁 ${namesList(giversOf(g))} ${g.co?.length ? 'прислали' : 'прислал(а)'} вам подарок «${g.wishTitle}»`]);
     if (g.status === 'ready' && g.codeImage) ev.push([`gc:${g.id}:${g.codeAt || 0}`, `🎁 ${nameOf(g.from)} прислал(а) код получения «${g.wishTitle}»`]);
   }
   for (const g of S.giftsFrom) {
@@ -479,6 +487,11 @@ function currentEvents() {
     if (g.status === 'sent' && g.unreadyAt) ev.push([`gu:${g.id}:${g.unreadyAt}`, `${nameOf(g.to)} пока не может забрать «${g.wishTitle}»`]);
     if (g.status === 'done' && isThanked(g)) ev.push([`th:${g.id}`, `❤️ ${nameOf(g.to)} сказал(а) спасибо за «${g.wishTitle}»`]);
     if (g.status === 'done') ev.push([`gd:${g.id}`, `🎉 ${nameOf(g.to)} получил(а) ваш подарок «${g.wishTitle}»`]);
+  }
+  for (const g of S.giftsCo) {
+    ev.push([`gco:${g.id}`, `🎁 ${nameOf(g.from)} подарил(а) «${g.wishTitle}» от всех, кто скидывался`]);
+    if (g.status === 'done') ev.push([`gcd:${g.id}`, `🎉 ${nameOf(g.to)} получил(а) «${g.wishTitle}», на который вы скидывались`]);
+    if (thanksOf(uid()).some((t) => t.id === g.id)) ev.push([`gct:${g.id}`, `❤️ ${nameOf(g.to)} сказал(а) спасибо за «${g.wishTitle}»`]);
   }
   for (const e of poolOutEvents()) ev.push([e.id, `🤝 ${nameOf(e.by)} передумал(а) скидываться на «${e.w.title}»`]);
   for (const e of holidayEvents()) {
@@ -682,6 +695,7 @@ function claimChips(owner, wishId) {
   const lock = list.find((c) => c.kind === 'lock');
   const chips = [];
   if (lock?.status === 'bought') chips.push(`<span class="chip ok">🎁 Куплено: ${esc(nameOf(lock.by))}</span>`);
+  else if (lock && inPool(owner, wishId, lock.by)) chips.push(`<span class="chip pink">🛒 ${esc(nameOf(lock.by))} ${lock.by === uid() ? 'покупаете' : 'покупает'} от всех</span>`);
   else if (lock) chips.push(`<span class="chip pink">✋ ${esc(nameOf(lock.by))} ${lock.by === uid() ? 'будете дарить' : 'будет дарить'}</span>`);
   const w = (S.wishes[owner] || []).find((x) => x.id === wishId);
   const pool = w ? poolInfo(owner, w) : { list: list.filter((c) => c.kind === 'claim' && c.status === 'pool'), sum: 0, target: 0 };
@@ -716,7 +730,11 @@ function poolBlock(owner, w) {
       <div class="row"><input id="p_amount" data-money type="text" inputmode="numeric" autocomplete="off" maxlength="20" placeholder="${p.left ? esc(fmtPrice(p.left)) : '500 ₽'}" value="${esc(fmtPrice(my.amount || ''))}" class="grow"><button class="btn sm" data-act="poolAmount" ${d}>${my.amount ? 'Изменить' : 'Вложить'}</button></div>
       <div class="btns"><button class="btn sm alt" data-act="poolLeave" ${d}>Передумал(а) скидываться</button></div>`;
   } else if (!closed) mineUi = '<p class="muted small" style="margin-bottom:0">Хотите присоединиться? Нажмите «Скидываемся» выше и назовите свою сумму.</p>';
-  return `<div class="card pad pool"><h3>🤝 Скидываемся</h3>${head}<div class="prows">${rows}</div>${mineUi}
+  const buyer = poolBuyer(owner, w.id);
+  const gift = S.giftsCo.find((g) => g.wishId === w.id && g.to === owner) || S.giftsFrom.find((g) => g.wishId === w.id && g.to === owner);
+  const who = buyer ? `<p class="small" style="margin:10px 0 0">🛒 Покупает и дарит от всех: <b>${esc(nameOf(buyer.by))}</b>${gift ? ` · ${gift.status === 'done' ? '🎉 подарок получен' : '🎁 подарок отправлен'}` : buyer.status === 'bought' ? ' · уже куплено' : ''}</p>`
+    : mine && p.list.length > 0 ? '<p class="muted small" style="margin:10px 0 0">Кто-то один из участников нажимает «Куплю от всех» — покупает и дарит, а в подарке будут указаны все.</p>' : '';
+  return `<div class="card pad pool"><h3>🤝 Скидываемся</h3>${head}<div class="prows">${rows}</div>${who}${mineUi}
     <p class="muted small" style="margin-bottom:0">${esc(S.dir[owner]?.name || 'Владелец')} этого не видит.</p></div>`;
 }
 
@@ -943,9 +961,9 @@ function quickBar(owner, w) {
   const d = (a, extra = '') => `data-act="${a}" data-o="${esc(owner)}" data-w="${esc(w.id)}" ${extra}`;
   const on = (s) => (my?.status === s ? 'on' : '');
   let third;
-  if (!lock) third = `<button class="btn" ${d('lock', 'data-s="will"')}><b>✋</b>Буду дарить</button>`;
+  if (!lock) third = my?.status === 'pool' ? `<button class="btn" ${d('lock', 'data-s="will"')}><b>🛒</b>Куплю от всех</button>` : `<button class="btn" ${d('lock', 'data-s="will"')}><b>✋</b>Буду дарить</button>`;
   else if (lock.by === uid()) third = `<a class="btn ok" href="#/wish/${esc(owner)}/${esc(w.id)}"><b>✅</b>${lock.status === 'bought' ? 'Куплено' : 'Вы дарите'}</a>`;
-  else return '<div class="takennote">Это желание уже дарят</div>';
+  else return `<div class="takennote">${my?.status === 'pool' && inPool(owner, w.id, lock.by) ? `🛒 ${esc(nameOf(lock.by))} купит от всех` : 'Это желание уже дарят'}</div>`;
   return `<div class="actbar"><button class="btn alt ${on('looking')}" aria-pressed="${my?.status === 'looking'}" ${d('claim', 'data-s="looking"')}><b>👀</b>Присматриваюсь</button>
     <button class="btn alt ${on('pool')}" ${d('joinPool')} aria-label="Скидываемся: присоединиться и назвать сумму"><b>🤝</b>Скидываемся</button>${third}</div>`;
 }
@@ -1084,14 +1102,14 @@ function viewWish(owner, id) {
     const d = (a, extra = '') => `data-act="${a}" data-o="${esc(owner)}" data-w="${esc(id)}" ${extra}`;
     const on = (s) => (my?.status === s ? 'on' : '');
     let third, more = '';
-    if (!lock) third = `<button class="btn" ${d('lock', 'data-s="will"')}><b>✋</b>Буду дарить</button>`;
+    if (!lock) third = my?.status === 'pool' ? `<button class="btn" ${d('lock', 'data-s="will"')}><b>🛒</b>Куплю от всех</button>` : `<button class="btn" ${d('lock', 'data-s="will"')}><b>✋</b>Буду дарить</button>`;
     else if (lock.by === uid()) {
       third = lock.status === 'will' ? `<button class="btn ok" ${d('lock', 'data-s="bought"')}><b>✅</b>Уже купил(а)</button>` : `<span class="chip ok" style="align-self:center;text-align:center">Куплено вами</span>`;
       more = `<div class="btns"><button class="btn sm alt" ${d('unlock')}>Снять отметку</button></div>`;
     }
     const taken = lock && lock.by !== uid();
     acts = taken
-      ? `<div class="note">Это желание уже дарят, поэтому новые отметки недоступны.</div>${my?.status === 'looking' ? `<div class="btns"><button class="btn sm alt" ${d('claim', 'data-s="looking"')}>Убрать «Присматриваюсь»</button></div>` : ''}`
+      ? `<div class="note">${my?.status === 'pool' && inPool(owner, id, lock.by) ? `🛒 ${esc(nameOf(lock.by))} купит подарок от всех, кто скидывается — и от вас тоже.` : 'Это желание уже дарят, поэтому новые отметки недоступны.'}</div>${my?.status === 'looking' ? `<div class="btns"><button class="btn sm alt" ${d('claim', 'data-s="looking"')}>Убрать «Присматриваюсь»</button></div>` : ''}`
       : `<div class="actbar">
       <button class="btn alt ${on('looking')}" aria-pressed="${my?.status === 'looking'}" ${d('claim', 'data-s="looking"')}><b>👀</b>Присматриваюсь</button>
       <button class="btn alt ${on('pool')}" aria-pressed="${my?.status === 'pool'}" ${d('claim', 'data-s="pool"')}><b>🤝</b>Скидываемся</button>${third}</div>${more}
@@ -1241,6 +1259,17 @@ function viewAlerts() {
     out.push({ cat: 'gifts', html: evRow({ ic: '🛍', title: `Куплено · ${esc(nameOf(u))}`, sub: `«${esc(w.title)}». Осталось выбрать, как вручить`, cls: 'hot',
       body: `<div class="btns"><a class="btn sm" href="#/wish/${esc(u)}/${esc(w.id)}">Выбрать способ</a><button class="btn sm alt" data-act="hideGift" data-id="bg:${esc(u)}:${esc(w.id)}">Скрыть</button></div>` }) });
   }
+  // Подарок «от всех», на который я скидывался(ась): только посмотреть, как он движется.
+  for (const g of S.giftsCo) {
+    if (g.status === 'done' && isHidden(g.id)) continue;
+    const to = esc(nameOf(g.to)), wt = `«${esc(g.wishTitle)}»`, by = esc(nameOf(g.from));
+    const thanked = thanksOf(uid()).some((t) => t.id === g.id);
+    const r = g.status !== 'done' ? { ic: '🤝', title: `Подарок от всех · ${to}`, sub: `${by} отправил(а) ${wt}. Ждём, пока ${to} получит` }
+      : thanked ? { ic: '❤️', title: `${to} сказал(а) спасибо`, sub: `За ${wt} — вам и всем, кто скидывался`, cls: 'gift' }
+      : { ic: '🎉', title: `${to} получил(а) подарок`, sub: `${wt}, на который вы скидывались`, cls: 'gift' };
+    out.push({ cat: 'gifts', html: evRow({ ...r, time: ago(g.doneAt || g.createdAt),
+      body: g.status === 'done' ? `<div class="btns"><button class="btn sm alt" data-act="hideGift" data-id="${esc(g.id)}">Понятно</button></div>` : '' }) });
+  }
   for (const g of S.giftsFrom) {
     const to = esc(nameOf(g.to)), wt = `«${esc(g.wishTitle)}»`, tm = ago(g.createdAt);
     const btn = (act, label) => `<div class="btns"><button class="btn sm alt" data-act="${act}" data-id="${esc(g.id)}">${label}</button></div>`;
@@ -1267,13 +1296,13 @@ function viewAlerts() {
 
 // Карточка подарка, который прислали МНЕ (в уведомлениях и на странице дарителя).
 function giftToCard(g) {
-  const from = esc(nameOf(g.from)), wt = `«${esc(g.wishTitle)}»`, time = ago(g.createdAt), shop = esc(shopLabel(g.shop));
+  const from = esc(namesList(giversOf(g))), buyer = esc(nameOf(g.from)), sees = g.co?.length ? 'увидят' : 'увидит', wt = `«${esc(g.wishTitle)}»`, time = ago(g.createdAt), shop = esc(shopLabel(g.shop));
   const pic = g.custom ? ownPic(g.image) : '';
   // Подарок не через пункт выдачи (другой сайт или лично): кода получения нет, получатель просто подтверждает.
   if (g.status === 'sent' && !giftWay(g.shop).pickup) return evRow({ ic: '🎁', title: 'Тебе приготовили подарок! 🎁', sub: `${from} · ${wt} · ${esc(giftWay(g.shop).phrase)}`, time, cls: 'gift glow',
-    body: `${pic}<div class="hint2">Когда подарок окажется у вас — подтвердите, и ${from} увидит, что всё получилось.</div><div class="btns"><button class="btn ok" data-act="giftDone" data-id="${esc(g.id)}">Получил(а) подарок</button></div>` });
+    body: `${pic}<div class="hint2">Когда подарок окажется у вас — подтвердите, и ${from} ${sees}, что всё получилось.</div><div class="btns"><button class="btn ok" data-act="giftDone" data-id="${esc(g.id)}">Получил(а) подарок</button></div>` });
   if (g.status === 'sent') return evRow({ ic: '🎁', title: 'Тебе приготовили подарок! 🎁', sub: `${from} · ${wt} на ${shop}`, time, cls: 'gift glow',
-    body: `${pic}<div class="hint2">Когда сможете забрать — нажмите, и ${from} пришлёт код.</div><div class="btns"><button class="btn ok" data-act="giftReady" data-id="${esc(g.id)}">Готов получить</button></div>` });
+    body: `${pic}<div class="hint2">Когда сможете забрать — нажмите, и ${buyer} пришлёт код.</div><div class="btns"><button class="btn ok" data-act="giftReady" data-id="${esc(g.id)}">Готов получить</button></div>` });
   const unready = `<button class="btn sm alt" data-act="giftUnready" data-id="${esc(g.id)}">Отменить готовность</button>`;
   if (g.status === 'ready' && !g.codeImage) return evRow({ ic: '⏳', title: 'Ждём код получения', sub: `${wt} от ${from}`, time, cls: 'gift', body: `${pic}<div class="btns">${unready}</div>` });
   if (g.status === 'ready') return evRow({ ic: '🎁', title: 'Подарок готов к получению', sub: `${wt} от ${from}. Покажите код в пункте ${shop}`, time, cls: 'gift glow',
@@ -1598,13 +1627,24 @@ const acts = {
   },
   async lock(el) {
     const { o, w, s } = el.dataset;
+    const pool = inPool(o, w);
     if (s === 'will') {
       const t = (S.wishes[o] || []).find((x) => x.id === w)?.title || 'это желание';
-      if (!(await ask(`Вы будете дарить «${t}»? Остальные увидят, что подарок занят, а ${S.dir[o]?.name || 'владелец'} не сможет удалить это желание. Снять отметку можно в любой момент.`, 'Буду дарить'))) return false;
+      const owner = S.dir[o]?.name || 'владелец', mates = poolMates(o, w);
+      const q = pool
+        ? `Вы купите «${t}» и подарите от всех, кто скидывается${mates.length ? ` (${namesList(mates)})` : ''}? Участники получат уведомление, а ${owner} увидит, что подарок от всех вас. Снять отметку можно в любой момент.`
+        : `Вы будете дарить «${t}»? Остальные увидят, что подарок занят, а ${owner} не сможет удалить это желание. Снять отметку можно в любой момент.`;
+      if (!(await ask(q, pool ? 'Куплю от всех' : 'Буду дарить'))) return false;
     }
-    return run(() => api.takeLock(o, w, uid(), s), s === 'bought' ? 'Куплено. Из ленты желание убрано' : 'Отмечено: вы будете дарить');
+    const ok = await run(() => api.takeLock(o, w, uid(), s), s === 'bought' ? 'Куплено. Из ленты желание убрано' : pool ? 'Отмечено: вы покупаете от всех' : 'Отмечено: вы будете дарить');
+    if (ok !== false && s === 'will' && pool) api.ping({ type: 'poolbuy', owner: o, wishId: w });
+    return ok;
   },
-  async unlock(el) { await run(() => api.dropLock(el.dataset.o, el.dataset.w), 'Отметка снята'); },
+  async unlock(el) {
+    const { o, w } = el.dataset;
+    const ok = await run(() => api.dropLock(o, w), 'Отметка снята');
+    if (ok !== false && inPool(o, w)) api.ping({ type: 'poolbuy', owner: o, wishId: w, stage: 'off' });
+  },
   copy(el) { copyText(el.dataset.t).then((ok) => toast(ok ? 'Скопировано' : 'Не удалось скопировать')); },
 
   async giftCreate(el) {
@@ -1613,8 +1653,9 @@ const acts = {
     const way = giftWay(shop);
     const q = way.pickup ? `Отправить ${nameOf(o)} уведомление, что подарок ждёт на ${way.name}?`
       : shop === 'hand' ? `Сообщить ${nameOf(o)}, что вы вручите подарок лично?` : `Сообщить ${nameOf(o)}, что подарок заказан на другом сайте?`;
-    if (!(await ask(q))) return;
-    return run(() => api.createGift(uid(), o, wish, shop), 'Уведомление отправлено');
+    const co = inPool(o, w) ? poolMates(o, w) : [];
+    if (!(await ask(co.length ? `${q} В подарке будут указаны все участники: вы, ${namesList(co)}.` : q))) return;
+    return run(() => api.createGift(uid(), o, wish, shop, co), 'Уведомление отправлено');
   },
   async ownGive(el) {
     const { o, id, shop } = el.dataset; const plan = ownPlans(o).find((c) => c.id === id && c.by === uid());
@@ -1652,7 +1693,7 @@ const acts = {
   async giftDone(el) {
     const g = S.giftsTo.find((x) => x.id === el.dataset.id);
     return run(async () => {
-      await api.giftDone(el.dataset.id);
+      await api.giftDone(el.dataset.id, !!g?.co?.length);
       // Подарок по желанию из списка получен: само желание переезжает в «Получено».
       const w = g?.wishId && (S.wishes[uid()] || []).find((x) => x.id === g.wishId);
       if (w && w.status !== 'received') await api.setWishStatus(uid(), w.id, 'received');
@@ -1663,7 +1704,7 @@ const acts = {
   async sayThanks(el) {
     const g = S.giftsTo.find((x) => x.id === el.dataset.id);
     if (!g || g.status !== 'done' || isThanked(g)) return false;
-    return run(() => api.sayThanks(uid(), g), `Спасибо отправлено ❤️`);
+    return run(() => api.sayThanks(uid(), g), g.co?.length ? `Спасибо отправлено всем: ${namesList(giversOf(g))} ❤️` : `Спасибо отправлено ❤️`);
   },
   hideGift(el) { const l = hiddenGifts(); if (!l.includes(el.dataset.id)) l.push(el.dataset.id); try { localStorage.setItem(HID_KEY, JSON.stringify(l.slice(-200))); } catch { /* ok */ } render(true); },
   pickCode(el) { $(`code_${el.dataset.id}`)?.click(); },

@@ -129,7 +129,7 @@ export function createDemoStore() {
       if (s[2] === 'claims') return me !== owner && canSee(owner, me);
       return canSee(owner, me);
     }
-    if (s[0] === 'links' || s[0] === 'gifts') return data.from === me || data.to === me;
+    if (s[0] === 'links' || s[0] === 'gifts') return data.from === me || data.to === me || (s[0] === 'gifts' && (data.co || []).includes(me));
     if (s[0] !== 'groups') return false;
     const gid = s[1];
     if (s.length === 2) return isMemberOf(gid, me);
@@ -175,7 +175,7 @@ export function createDemoStore() {
       const run = () => {
         const list = children(path).map((k) => ({ id: seg(k).pop(), ...clone(db[k]), __p: k }))
           .filter((x) => readable(x.__p, x))
-          .filter((x) => (filters || []).every(([f, , v]) => x[f] === v))
+          .filter((x) => (filters || []).every(([f, op, v]) => (op === 'array-contains' ? (x[f] || []).includes(v) : x[f] === v)))
           .map(({ __p, ...rest }) => rest);
         const s = JSON.stringify(list);
         if (s !== last) { last = s; cb(list); }
