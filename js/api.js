@@ -183,6 +183,8 @@ export function createApi(store, auth, cfg) {
     },
     // Сообщить Worker'у о событии. Он сам проверит его в базе и решит, кого уведомить; сбой не должен мешать действию.
     ping: (ev) => { api.pushCall('/event', ev).catch(() => {}); },
+    // Журнал удалений для админки: сервер сам проверит в базе, было ли удаление или блокировка.
+    logWishDelete: (wishId, title, result) => { api.pushCall('/wishdel', { wishId, title, result }).catch(() => {}); },
     // ---------- День рождения (день и месяц, «ММ-ДД») ----------
     watchInfo: (owner, cb) => store.watchDoc(`${P(owner)}/info/main`, cb),
     setBirthday: (me, mmdd) => store.set(`${P(me)}/info/main`, { birthday: mmdd }),

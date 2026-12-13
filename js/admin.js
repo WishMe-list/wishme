@@ -150,7 +150,22 @@ function viewUser(id) {
 
 const viewJournal = () => list(data.journal.map((j) => `<div class="item"><span class="grow"><b>${esc(j.action)}</b><small class="muted">${esc(j.details)}</small></span><span class="muted small">${esc(new Date(j.at).toLocaleString('ru-RU'))}</span></div>`), 'Записей нет');
 
-const TABS = [['people', 'Люди'], ['gifts', 'Подарки'], ['groups', 'Группы'], ['feed', 'Лента'], ['send', 'Рассылка'], ['journal', 'Журнал']];
+// Удаления желаний: все попытки, заблокированные (кто-то уже дарит) отмечены ⛔.
+function viewDeletions() {
+  const all = data.deletions || [];
+  const month = all.filter((d) => d.at > Date.now() - 30 * 864e5);
+  const blocked = month.filter((d) => d.result === 'blocked').length;
+  const rows = all.map((d) => {
+    const res = d.result === 'blocked'
+      ? chip(`⛔ не удалено${d.by ? `: ${nameOf(d.by)} ${d.lock === 'bought' ? 'купил(а)' : 'будет дарить'}` : ''}`, 'warn')
+      : chip('✅ удалено', 'ok');
+    return `<div class="item"><span class="grow">${person(d.uid)}<small><b>«${esc(d.title || 'без названия')}»</b></small><small class="muted">${esc(new Date(d.at).toLocaleString('ru-RU'))}</small></span>${res}</div>`;
+  });
+  return `<div class="card pad"><b>За 30 дней:</b> удалений ${month.length - blocked}, заблокировано ${blocked}<p class="muted small" style="margin-bottom:0">⛔ — человек дважды подтвердил удаление, но желание уже кто-то дарит. Записи хранятся 90 дней.</p></div>
+    <h2>Удаления желаний</h2>${list(rows, 'Удалений пока не было')}`;
+}
+
+const TABS = [['people', 'Люди'], ['gifts', 'Подарки'], ['groups', 'Группы'], ['feed', 'Лента'], ['dels', 'Удаления'], ['send', 'Рассылка'], ['journal', 'Журнал']];
 
 function viewLogin() {
   if (ticket && mode === 'link') return `<main><div class="login"><h1 class="center">Админка WishMe</h1><div class="card pad">
@@ -173,7 +188,7 @@ function draw() {
   if (!data) { app.innerHTML = `<main><p class="boot">${error ? esc(error) : 'Загрузка…'}</p>${error ? `<div class="center">${btn('reload', 'Повторить')} ${btn('logout', 'Выйти')}</div>` : ''}</main>`; return; }
   const [tab, id] = (location.hash.slice(1) || 'people').split('/');
   const body = tab === 'u' ? viewUser(id) : tab === 'gifts' ? viewGifts() : tab === 'groups' ? viewGroups() : tab === 'feed' ? viewFeed()
-    : tab === 'send' ? notifyForm('all') : tab === 'journal' ? viewJournal() : viewPeople();
+    : tab === 'send' ? notifyForm('all') : tab === 'journal' ? viewJournal() : tab === 'dels' ? viewDeletions() : viewPeople();
   app.innerHTML = `<header class="top"><div class="row"><h1>Админка</h1></div><div class="row">${btn('reload', 'Обновить')}${btn('logout', 'Выйти')}</div></header>
     <main><nav class="tabs-a" aria-label="Разделы">${TABS.map(([k, v]) => `<a href="#${k}" class="${tab === k || (tab === 'u' && k === 'people') ? 'on' : ''}">${v}</a>`).join('')}</nav>${body}</main>`;
 }

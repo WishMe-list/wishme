@@ -1770,11 +1770,14 @@ const acts = {
     const msg = open.length ? 'Для этого желания уже есть подарок в пути. Если удалить желание, карточка подарка и код получения тоже пропадут. Удалить?' : 'Удалить желание?';
     if (!(await ask(msg))) return;
     if (!(await ask('Точно удалить? Вернуть желание будет нельзя.', 'Удалить'))) return;
+    const title = (S.wishes[uid()] || []).find((x) => x.id === id)?.title || '';
     try {
       await api.deleteWish(uid(), id);
+      api.logWishDelete(id, title, 'deleted');
       for (const g of open) await api.removeGift(g.id);
     } catch (e) {
       // Правила базы не дают удалить желание, которое кто-то уже собрался подарить (сюрприз раскрываем только тут).
+      if (e?.code === 'permission-denied') api.logWishDelete(id, title, 'blocked');
       if (e?.code === 'permission-denied') return tell('Это желание сейчас удалить нельзя — похоже, его уже готовят для вас 🎁');
       return toast(errText(e));
     }
