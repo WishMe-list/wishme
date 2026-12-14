@@ -83,9 +83,21 @@ async function boot() {
   auth.onChange(onUser);
 }
 
+// В поле «Ссылка» попал текст (вставили вручную или кнопкой): оставляем только ссылку,
+// название товара из того же текста — в «Что хотите?», магазин определяем сами. true — ссылка нашлась.
+function fillUrl(text) {
+  const u = safeUrl(extractUrl(text));
+  if (!u || !$('f_url')) return false;
+  $('f_url').value = u; $('f_shop').value = shopOf(u) || '';
+  const name = shareTitle(text, u);
+  if (name && !val('f_title')) $('f_title').value = name;
+  loadPreview(true);
+  return true;
+}
+
 // Название товара из текста «Поделиться»: всё, кроме ссылки, без хвостов вроде «купить на Ozon».
 function shareTitle(text, url) {
-  let s = String(text || '').replace(url || '\u0000', ' ').replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim();
+  let s = String(text || '').replace(url || '\u0000', ' ').replace(url ? url.replace(/^https?:\/\//, '') : '\u0000', ' ').replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim();
   s = s.replace(/^(смотри(те)?|посмотри(те)?|look)[:!,.\s-]*/i, '')
     .replace(/[\s,.:;—–-]*(купить|заказать)?\s*(на|в)?\s*(ozon|озон|wildberries|вайлдберриз|wb|яндекс\s*маркет)[\s.!]*$/i, '')
     .replace(/^[«"']|[»"':,.;—–-]+$/g, '').trim();
@@ -1180,7 +1192,7 @@ function viewForm(id) {
   const f = old || {};
   return `<form data-form="wish"><div class="card pad">
     <label for="f_url">Ссылка на товар (необязательно)</label>
-    <input id="f_url" type="url" inputmode="url" placeholder="https://…" value="${esc(f.url || '')}">
+    <input id="f_url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://… или текст «Поделиться» из магазина" value="${esc(f.url || '')}">
     <div class="btns two"><button type="button" class="btn sm alt" data-act="pasteUrl">📋 Вставить</button><button type="button" class="btn sm alt" data-act="loadPreview">🔎 Подтянуть фото и название</button></div>
     <div id="f_prev" class="muted small"></div>
     <label for="f_title">Что хотите?</label><input id="f_title" type="text" maxlength="120" required value="${esc(f.title || '')}">
@@ -1513,7 +1525,7 @@ function viewGroups() {
 }
 // ---------------------------------------------------------------- превью ссылки
 async function loadPreview(silent) {
-  const url = safeUrl(val('f_url'));
+  const url = safeUrl(extractUrl(val('f_url')));
   if (!url) { if (!silent) toast('Сначала вставьте ссылку'); return; }
   $('f_shop').value = shopOf(url) || $('f_shop').value;
   const box = $('f_prev'); if (box) box.textContent = 'Ищем фото и название…';
@@ -1796,13 +1808,8 @@ const acts = {
   },
   pasteUrl: async () => {
     try {
-      const t = await navigator.clipboard.readText(); const u = extractUrl(t);
-      if (!u) { toast('В буфере нет ссылки'); return; }
-      $('f_url').value = u; $('f_shop').value = shopOf(u) || '';
-      // «Поделиться → Копировать» в приложениях Ozon/WB кладёт в буфер название товара вместе со ссылкой
-      const name = shareTitle(t, u);
-      if (name && !val('f_title')) $('f_title').value = name;
-      loadPreview();
+      const t = await navigator.clipboard.readText();
+      if (!fillUrl(t)) toast('В буфере нет ссылки');
     }
     catch { toast('Вставьте ссылку вручную: нажмите и удерживайте поле'); }
   },
@@ -2019,6 +2026,12 @@ function celebrate(el, rect, emoji) {
 }
 
 // Поиск: фильтруем на лету. Поле не пересоздаётся (его сохраняет аккуратное обновление экрана), поэтому ввод и курсор не прыгают.
+// Вставка прямо в поле ссылки (долгое нажатие → «Вставить»): разбираем текст сами.
+document.addEventListener('paste', (e) => {
+  if (e.target.id !== 'f_url') return;
+  const t = e.clipboardData?.getData('text') || '';
+  if (t && fillUrl(t)) e.preventDefault();
+});
 document.addEventListener('input', (e) => {
   const t = e.target;
   if (t.id === 'q_people') { S.qp = t.value; render(true); }
@@ -2033,6 +2046,7 @@ document.addEventListener('input', (e) => {
 });
 
 document.addEventListener('change', async (e) => {
+  if (e.target.id === 'f_url' && e.target.value.trim()) { const v = e.target.value; if (safeUrl(extractUrl(v)) !== v) fillUrl(v); else if (!val('f_shop')) $('f_shop').value = shopOf(v) || ''; }
   const t = e.target;
   if (t.dataset?.demoUser !== undefined) { if (t.value) { auth.signInAs(t.value); location.hash = '#/feed'; } else auth.signOut(); return; }
   if (t.id === 's_theme') { window.setThemePref(t.value); return; }
@@ -2063,7 +2077,8 @@ document.addEventListener('submit', async (e) => {
     else if (kind === 'reset') { await auth.resetPassword(val('email')); toast('Если такая почта есть, мы отправили письмо'); S.authMode = 'signin'; render(true); }
     else if (kind === 'wish') {
       const r = route();
-      const url = safeUrl(val('f_url'));
+      const url = safeUrl(extractUrl(val('f_url')));
+      if (val('f_url') && !url) { showErr('В поле «Ссылка» не нашлось адреса товара. Вставьте ссылку целиком или очистите поле.'); return; }
       const old = r.name === 'edit' ? (S.wishes[uid()] || []).find((w) => w.id === r.a) : null;
       const f = S.form;
       // Фото: не менялось — не пишем заново (превью остаётся прежним); иначе пишем фото и делаем новое превью.
@@ -2071,7 +2086,7 @@ document.addEventListener('submit', async (e) => {
       let image, thumb = old?.thumb || '';
       if (f.image !== null && (f.image !== f.orig || old?.image)) { image = f.image; thumb = image ? await makeThumb(image) : ''; }
       await api.saveWish(uid(), old ? old.id : null, {
-        title: val('f_title'), note: val('f_note'), price: fmtPrice(val('f_price')), shop: val('f_shop'), url, image, thumb,
+        title: val('f_title'), note: val('f_note'), price: fmtPrice(val('f_price')), shop: val('f_shop') || (url ? shopOf(url) : ''), url, image, thumb,
         status: old?.status || 'active',
         ny: $('f_ny')?.checked ? TODAY().getFullYear() : 0
       });

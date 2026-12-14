@@ -12,7 +12,10 @@ export function safeUrl(u) {
 
 export function extractUrl(text) {
   const m = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
-  return m ? m[0].replace(/[),.;]+$/, '') : '';
+  if (m) return m[0].replace(/[),.;!?»]+$/, '');
+  // Без https:// — «wildberries.ru/catalog/…», «www.ozon.ru/…»: дописываем протокол сами.
+  const d = String(text || '').match(/(?:^|[\s(«"'])((?:[a-z0-9-]+\.)+(?:ru|com|net|org|by|kz|рф|shop|store|market)(?:\/[^\s<>"'»]*)?)/i);
+  return d ? 'https://' + d[1].replace(/[),.;!?]+$/, '') : '';
 }
 
 export function shopOf(url) {
